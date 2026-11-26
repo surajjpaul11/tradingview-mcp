@@ -28,8 +28,10 @@ class PeakReclaimFullCandleTests(unittest.TestCase):
                             peak_reclaim_full_candle=peak_full,
                         )
                         reclaim = next(t for t in trades if t.get("entry_reason") == "exit_peak_reclaim")
-                        self.assertEqual(reclaim["entry_date"], "day-5" if peak_full else "day-4")
-                        self.assertEqual(reclaim["entry_price"], 104 if peak_full or not use_wick else 102)
+                        expected_date = "day-5" if (peak_full or not use_wick) else "day-4"
+                        expected_price = 104 if peak_full else (100 if not use_wick else 102)
+                        self.assertEqual(reclaim["entry_date"], expected_date)
+                        self.assertEqual(reclaim["entry_price"], expected_price)
 
     def test_equal_close_is_not_a_reclaim(self):
         candles = self.candles()

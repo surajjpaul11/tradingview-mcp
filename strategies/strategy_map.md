@@ -4,6 +4,14 @@ A practical guide for selecting the right backtest strategy based on current mar
 
 ---
 
+## SPY Liquidity & Stress Reversal (research)
+
+New daily long/cash strategy combining SPY trend, S&P 500 breadth, VIX/VIX3M, and high-yield credit spreads. Includes vulnerability warnings, defensive exits, staged recovery, and next-open simulations. Requires timestamped external data; not enabled in the price-only live scanner. No historical performance claim yet.
+
+See [the full strategy specification](liquidity_stress_reversal/liquidity_stress_reversal.md) for rules, data requirements, CLI usage, and validation status.
+
+---
+
 ## How to Identify Market Conditions
 
 Before picking a strategy, classify the market. These four regimes cover ~95% of conditions.

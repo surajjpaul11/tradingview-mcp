@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { findRange } from '../timeframes.js';
+import { rangePeriod } from '../timeframes.js';
 import { historyRequestKey, snapshotApplies } from '../feeds/history.js';
 
 const EMPTY={stats:null,trades:[],trendlines:[],channels:[],loading:false,error:'',query:''};
@@ -13,7 +13,7 @@ const PARAM_KEYS={adaptive_tightening:'adaptive_tightening',adaptive_pivot_bars:
 export function strategyQuery(symbol,pane){
   const query=new URLSearchParams({
     source:symbol.source,symbol:symbol.id,strategy:pane.strategy.name,timeframe:pane.resolution,
-    period:findRange(pane.range).period,trading_window:pane.tradingWindow||'regular market',
+    period:rangePeriod(symbol.source,pane.range),trading_window:pane.tradingWindow||'regular market',
   });
   if(pane.backtestWindow){
     query.set('start_date',pane.backtestWindow.start_date);

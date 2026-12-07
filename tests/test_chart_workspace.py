@@ -28,4 +28,19 @@ class ChartWorkspaceBackendTests(unittest.TestCase):
             server.fetch_source_candles("yahoo","AAPL","1d","1y","regular market")
         fetch.assert_called_once_with("AAPL","1d","1y","regular market")
 
+    def test_hyperliquid_max_requests_only_retained_candles(self):
+        seen={}
+        def stored(series,start,end,download):
+            seen.update(start=start,end=end)
+            return []
+        with patch.object(server,"_stored_history",side_effect=stored):
+            server.fetch_hyperliquid_candles("BTC","1h","max")
+        self.assertEqual(seen["end"]-seen["start"],server._HYPERLIQUID_SAFE_CANDLES*3600)
+        with patch.object(server,"_stored_history",side_effect=stored):
+            server.fetch_hyperliquid_candles("BTC","1h","7d")
+        self.assertEqual(seen["end"]-seen["start"],8*86400)
+        with patch.object(server,"_stored_history",side_effect=stored):
+            server.fetch_hyperliquid_candles("BTC","1h","max","2026-01-01","2026-01-31")
+        self.assertEqual(seen["end"]-seen["start"],31*86400)
+
 if __name__=='__main__': unittest.main()

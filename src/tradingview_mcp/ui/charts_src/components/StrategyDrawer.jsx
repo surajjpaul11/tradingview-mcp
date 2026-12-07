@@ -39,7 +39,7 @@ export default function StrategyDrawer({pane,symbol,onChange,onClose}){
     const window=result.data.backtest_window?{...result.data.backtest_window,timeframe:result.data.timeframe,symbol:symbol.id,source:symbol.source,snapshot_id:result.data.snapshot_id}:null;
     onChange({
       resolution:result.data.timeframe||pane.resolution,
-      range:RANGES.find((item)=>item.period===result.data.period)?.id||pane.range,
+      range:RANGES.find((item)=>item.period===result.data.period||item.hyperliquidPeriod===result.data.period)?.id||pane.range,
       tradingWindow:window?.trading_window||pane.tradingWindow,
       backtestWindow:window,
       strategy:{...pane.strategy,parameters:{...pane.strategy.parameters,adaptive_tightening:false,adaptive_pivot_bars:2,adaptive_min_improvement_atr:.25,peak_reclaim_full_candle:false,compounding:true,initial_capital:10000,...result.data.parameters,...result.data.costs}},

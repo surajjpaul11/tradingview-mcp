@@ -161,3 +161,31 @@ test('adaptive settings default off and are forwarded alongside fixed snapshot q
   assert.equal(query.get('adaptive_pivot_bars'),'1');
   assert.equal(query.get('adaptive_min_improvement_atr'),'0.5');
 });
+
+
+test('Hyperliquid combinations respect the 5,000-candle retention and offer valid alternatives',async()=>{
+  const tf=await import('../src/tradingview_mcp/ui/charts_src/timeframes.js');
+  assert.equal(tf.getAvailability('hyperliquid','1m','1Y').available,false);
+  assert.match(tf.getAvailability('hyperliquid','1m','1Y').reason,/5,000/);
+  assert.equal(tf.getAvailability('hyperliquid','2h','1Y').available,true);
+  assert.equal(tf.getAvailability('hyperliquid','30m','3M').available,true);
+  assert.equal(tf.getAvailability('hyperliquid','1m','MAX').available,true);
+  const combos=tf.validCombinations('hyperliquid','1m','1Y');
+  assert.deepEqual(combos.keepResolution.map((c)=>c.range),['1D','MAX']);
+  assert.deepEqual(combos.keepRange.map((c)=>c.resolution),['2h','4h','12h','1d','5d']);
+  for(const c of [...combos.keepResolution,...combos.keepRange]) assert.equal(tf.getAvailability('hyperliquid',c.resolution,c.range).available,true);
+});
+
+test('1W means 7 days on 24/7 Hyperliquid and Max shows the retained span',async()=>{
+  const tf=await import('../src/tradingview_mcp/ui/charts_src/timeframes.js');
+  assert.equal(tf.rangePeriod('hyperliquid','1W'),'7d');
+  assert.equal(tf.rangePeriod('yahoo','1W'),'5d');
+  assert.equal(tf.rangePeriod('hyperliquid','MAX'),'max');
+  assert.equal(tf.rangeLabel('hyperliquid','MAX','1m'),'Max (≈3d)');
+  assert.equal(tf.rangeLabel('hyperliquid','MAX','1h'),'Max (≈207d)');
+  assert.equal(tf.rangeLabel('hyperliquid','MAX','4h'),'Max (≈2.3y)');
+  assert.equal(tf.rangeLabel('hyperliquid','MAX','1d'),'Max');
+  assert.equal(tf.rangeLabel('yahoo','MAX','1m'),'Max');
+  const {strategyQuery}=await import('../src/tradingview_mcp/ui/charts_src/hooks/useStrategyData.js');
+  assert.equal(strategyQuery({id:'BTC',source:'hyperliquid'},{resolution:'1h',range:'1W',strategy:{name:'sloped_lines',parameters:{}}}).get('period'),'7d');
+});

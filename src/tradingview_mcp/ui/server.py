@@ -470,6 +470,8 @@ def fetch_market_candles(yf_symbol: str, timeframe: str = "1d", period: str = "1
 
 
 _HYPERLIQUID_INFO_URL = "https://api.hyperliquid.xyz/info"
+# candleSnapshot serves only the most recent 5000 candles; keep a small margin.
+_HYPERLIQUID_SAFE_CANDLES = 4990
 _PERIOD_SECONDS = {
     "1d": 86_400, "5d": 5 * 86_400, "1mo": 30 * 86_400,
     "3mo": 90 * 86_400, "6mo": 180 * 86_400, "1y": 365 * 86_400,
@@ -548,12 +550,17 @@ def fetch_hyperliquid_candles(coin: str, timeframe: str = '1m', period: str = '1
     tf, period = timeframe.lower().strip(), period.lower().strip()
     validate_backtest_window(start_date, end_date)
     start, end = request_bounds(period, start_date, end_date)
+    base_seconds = 86400 if tf == '5d' else int(tf[:-1]) * {'m': 60, 'h': 3600, 'd': 86400}[tf[-1]]
+    if period == 'max' and not start_date:
+        # "Max" means everything Hyperliquid still serves: its latest 5000 base
+        # candles. Asking from 1970 would mark intraday history incomplete and
+        # make strategy endpoints fail with a retention error.
+        start = max(start, end - _HYPERLIQUID_SAFE_CANDLES * base_seconds)
     series = Series('hyperliquid', coin.upper(), tf, '24/7', 'raw', 'UTC')
     def download(a, b):
         rows = _download_hyperliquid_candles(coin, tf, period, a, b)[0]
         # Hyperliquid retains approximately the most recent 5000 base candles.
         # Never label a truncated multi-year minute query as a complete backtest.
-        base_seconds = 86400 if tf == '5d' else int(tf[:-1]) * {'m': 60, 'h': 3600, 'd': 86400}[tf[-1]]
         limited = rows and rows[0]['time'] > a + base_seconds and len(rows) >= (990 if tf == '5d' else 4990)
         return Download(rows, 'Provider retention limit' if limited else None,
                         coverage_start=rows[0]['time'] if limited else None)

@@ -25,7 +25,7 @@ export function strategyQuery(symbol,pane){
   });
   return query;
 }
-export function useStrategyData(symbol,pane,feedStatus){
+export function useStrategyData(symbol,pane,feedStatus,paused=false){
   const [state,setState]=useState(EMPTY);
   const ready=feedStatus?.historyKey===historyRequestKey(symbol,pane.resolution,pane.range,pane.tradingWindow||'regular market',pane.backtestWindow)&&['live','stale'].includes(feedStatus?.state);
   const revision=ready?feedStatus?.dataStatus?.data_revision:null;
@@ -35,7 +35,7 @@ export function useStrategyData(symbol,pane,feedStatus){
     return value.toString();
   },[symbol,pane,revision]);
   useEffect(()=>{
-    if(!pane.strategy.enabled||!ready)return undefined;
+    if(paused||!pane.strategy.enabled||!ready)return undefined;
     const controller=new AbortController();
     const fetchJson=async(path)=>{
       const response=await fetch(`${path}?${query}`,{signal:controller.signal});
@@ -44,9 +44,9 @@ export function useStrategyData(symbol,pane,feedStatus){
     };
     const overlayPath=pane.strategy.name==='enhanced_channel'?'/api/channels':'/api/trendlines';
     Promise.all([fetchJson('/api/stats'),fetchJson('/api/trades'),fetchJson(overlayPath)])
-      .then(([stats,trades,overlay])=>setState({stats,trades:trades.trades||[],trendlines:overlay.trendlines||[],channels:overlay.overlays||[],loading:false,error:'',query}))
+      .then(([stats,trades,overlay])=>setState({stats,trades:trades.trades||[],trendlines:overlay.trendlines||[],channels:overlay.overlays||[],feedbackMeta:overlay.feedback_meta,loading:false,error:'',query}))
       .catch((error)=>{if(error.name!=='AbortError')setState({...EMPTY,error:error.message,query});});
     return ()=>controller.abort();
-  },[pane.strategy.enabled,pane.strategy.name,query,ready]);
-  return pane.strategy.enabled ? (state.query===query?state:{...EMPTY,loading:true}) : EMPTY;
+  },[pane.strategy.enabled,pane.strategy.name,query,ready,paused]);
+  return pane.strategy.enabled&&!paused ? (state.query===query?state:{...EMPTY,loading:true}) : EMPTY;
 }

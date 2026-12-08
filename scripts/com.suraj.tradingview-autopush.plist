@@ -10,15 +10,15 @@
     <string>com.suraj.tradingview-autopush</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/Users/spaul11/Projects/tradingview-mcp/.claude/worktrees/Claude/scripts/auto_push_claude.sh</string>
+        <string>/Users/spaul11/Projects/TRADINGVIEW_worktrees/tradingview-claude-cowork/scripts/auto_push_claude.sh</string>
     </array>
     <key>StartInterval</key>
     <integer>900</integer>
     <key>RunAtLoad</key>
     <true/>
     <key>StandardOutPath</key>
-    <string>/Users/spaul11/Projects/tradingview-mcp/.claude/worktrees/Claude/data/auto_push.launchd.log</string>
+    <string>/Users/spaul11/Projects/TRADINGVIEW_worktrees/tradingview-claude-cowork/data/auto_push.launchd.log</string>
     <key>StandardErrorPath</key>
-    <string>/Users/spaul11/Projects/tradingview-mcp/.claude/worktrees/Claude/data/auto_push.launchd.log</string>
+    <string>/Users/spaul11/Projects/TRADINGVIEW_worktrees/tradingview-claude-cowork/data/auto_push.launchd.log</string>
 </dict>
 </plist>

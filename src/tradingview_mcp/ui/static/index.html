@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Trade Visualizer</title>
-    <link rel="stylesheet" href="/static/style.css?v=25">
+    <link rel="stylesheet" href="/static/style.css?v=26">
     <!-- Google Fonts for typography -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -12,20 +12,21 @@
 </head>
 <body>
     <div class="app-container">
-        <!-- Header & Controls -->
+        <!-- Slim Global Topbar -->
         <header class="topbar glass-panel">
             <div class="header-left">
                 <div class="brand">
                     <div class="logo"></div>
                     <h1>Trade Visualizer</h1>
-                    <a href="/opportunities" style="margin-left: 1rem; color: #80baff; font-size: .9rem;">Opportunity research →</a>
-                    <a href="/charts" style="margin-left: .75rem; color: #7dd3fc; font-size: .9rem;">Hyperliquid charts →</a>
+                    <a href="/opportunities" class="nav-link">Opportunity research →</a>
+                    <a href="/charts" class="nav-link nav-link-secondary">Hyperliquid charts →</a>
                 </div>
 
                 <div class="brand-divider"></div>
 
                 <div class="filter-group ticker-filter-group">
                     <label for="ticker-select">Ticker</label>
+                    <input type="search" id="ticker-search" class="ticker-search-input" placeholder="Filter symbol…" aria-label="Filter ticker symbols" autocomplete="off">
                     <div class="custom-select">
                         <select id="ticker-select">
                             <option value="">Loading...</option>
@@ -38,7 +39,7 @@
                 </div>
             </div>
 
-            <div class="controls">
+            <div class="topbar-actions">
                 <div class="filter-group">
                     <label for="trading-window-select">Trading Window</label>
                     <div class="custom-select">
@@ -69,307 +70,368 @@
                     <span id="best-params-message" class="best-params-message" role="status" aria-live="polite" hidden></span>
                 </div>
 
-                <div class="filter-group" id="channel-mult-group" style="display: none;">
-                    <label for="channel-mult-select">Channel Width (Mult)</label>
-                    <div class="custom-select">
-                        <select id="channel-mult-select">
-                            <option value="2.0">2.0x (Wide · 95% CI)</option>
-                            <option value="1.8">1.8x</option>
-                            <option value="1.7" selected>1.7x (Optimal · Balanced)</option>
-                            <option value="1.6">1.6x (Tight · Responsive)</option>
-                            <option value="1.5">1.5x (Ultra-Tight)</option>
-                            <option value="1.4">1.4x</option>
-                        </select>
-                    </div>
-                </div>
-
-                <div class="filter-group" id="channel-lookback-group" style="display: none;">
-                    <label for="channel-lookback-select">Lookback (Bars)</label>
-                    <div class="custom-select">
-                        <select id="channel-lookback-select">
-                            <option value="30">30 bars (~6 wk)</option>
-                            <option value="42">42 bars (~2 mo)</option>
-                            <option value="50" selected>50 bars (Optimal · ~2.5 mo)</option>
-                            <option value="63">63 bars (~3 mo)</option>
-                            <option value="84">84 bars (~4 mo)</option>
-                        </select>
-                    </div>
-                </div>
-
-                <div class="filter-group" id="channel-stoploss-group" style="display: none;">
-                    <label class="checkbox-container" for="channel-stoploss-checkbox">
-                        <input type="checkbox" id="channel-stoploss-checkbox">
-                        <span class="checkbox-text">Stop Loss</span>
+                <div class="topbar-run-controls">
+                    <label class="checkbox-container compact-toggle" for="auto-apply-checkbox" title="Automatically re-run backtest when parameters change">
+                        <input type="checkbox" id="auto-apply-checkbox" checked>
+                        <span class="checkbox-text">Auto-Run</span>
                     </label>
+                    <button type="button" id="run-backtest-btn" class="run-backtest-btn" title="Run backtest with current parameters">Run</button>
+                    <button type="button" id="toggle-params-drawer" class="params-drawer-toggle" aria-expanded="true" aria-controls="strategy-params-drawer">
+                        ⚙ Parameters
+                    </button>
                 </div>
-
-                <div class="filter-group" id="channel-midline-group" style="display: none;">
-                    <label class="checkbox-container" for="channel-midline-checkbox">
-                        <input type="checkbox" id="channel-midline-checkbox">
-                        <span class="checkbox-text">Midline Cross</span>
-                    </label>
-                </div>
-
-                <div class="filter-group" id="channel-lower-reclaim-group" style="display: none;">
-                    <label class="checkbox-container" for="channel-lower-reclaim-checkbox">
-                        <input type="checkbox" id="channel-lower-reclaim-checkbox">
-                        <span class="checkbox-text">Lower Reclaim</span>
-                    </label>
-                </div>
-
-                <div class="filter-group" id="channel-curl-group" style="display: none;">
-                    <label for="channel-curl-select">Channel Curl</label>
-                    <div class="custom-select">
-                        <select id="channel-curl-select">
-                            <option value="both" selected>Both (curl buy and curl sell)</option>
-                            <option value="buy">Curl buy</option>
-                            <option value="sell">Curl sell</option>
-                            <option value="none">None</option>
-                        </select>
-                    </div>
-                </div>
-
-                <div class="filter-group" id="sloped-full-candle-group" style="display: flex;">
-                    <label class="checkbox-container" for="sloped-full-candle-checkbox" title="Use closing prices for line breaks, trap re-entry and entry protection. Peak Reclaim has its own checkbox.">
-                        <input type="checkbox" id="sloped-full-candle-checkbox">
-                        <span class="checkbox-text">Full Candle</span>
-                    </label>
-                </div>
-
-                <div class="filter-group" id="sloped-wick-group" style="display: flex;">
-                    <label class="checkbox-container" for="sloped-wick-checkbox">
-                        <input type="checkbox" id="sloped-wick-checkbox">
-                        <span class="checkbox-text">Wick Anchors</span>
-                    </label>
-                </div>
-
-                <div class="filter-group" id="sloped-gap-up-group" style="display: flex;">
-                    <label class="checkbox-container" for="sloped-gap-up-checkbox">
-                        <input type="checkbox" id="sloped-gap-up-checkbox">
-                        <span class="checkbox-text">Gap Up</span>
-                    </label>
-                </div>
-
-                <div class="filter-group" id="sloped-gap-down-group" style="display: flex;">
-                    <label class="checkbox-container" for="sloped-gap-down-checkbox">
-                        <input type="checkbox" id="sloped-gap-down-checkbox">
-                        <span class="checkbox-text">Gap Down</span>
-                    </label>
-                </div>
-
-                <div class="filter-group" id="sloped-staggered-lines-group" style="display: flex;">
-                    <label class="checkbox-container" for="sloped-staggered-lines-checkbox" title="Build tighter resistance from the latest touch and local maximum; build tighter support from later higher-low pivots">
-                        <input type="checkbox" id="sloped-staggered-lines-checkbox">
-                        <span class="checkbox-text">Staggered Lines</span>
-                    </label>
-                </div>
-
-                <div class="filter-group" id="sloped-adaptive-group">
-                    <label class="checkbox-container" title="Tighten both buy and sell lines with recent confirmed swings; replacements trade from the next candle">
-                        <input type="checkbox" id="sloped-adaptive-checkbox">
-                        <span class="checkbox-text">Adaptive line tightening</span>
-                    </label>
-                </div>
-                <div class="filter-group" id="sloped-adaptive-pivots-group">
-                    <label for="sloped-adaptive-pivots-select">Adaptive confirmation</label>
-                    <select id="sloped-adaptive-pivots-select"><option value="1">1 candle (fast)</option><option value="2" selected>2 candles</option></select>
-                </div>
-                <div class="filter-group" id="sloped-adaptive-margin-group">
-                    <label for="sloped-adaptive-margin-select">Minimum tightening (ATR)</label>
-                    <select id="sloped-adaptive-margin-select"><option value="0.25" selected>0.25</option><option value="0.5">0.5</option><option value="1">1.0</option></select>
-                </div>
-
-                <div class="filter-group" id="sloped-trendline-labels-group" style="display: flex;">
-                    <label class="checkbox-container" for="sloped-trendline-labels-checkbox" title="Show a price-axis label only for the currently active support or resistance line">
-                        <input type="checkbox" id="sloped-trendline-labels-checkbox">
-                        <span class="checkbox-text">Active Line Labels</span>
-                    </label>
-                </div>
-
-                <div class="filter-group" id="sloped-confirm-candles-group" style="display: flex;">
-                    <label for="sloped-confirm-candles-select">Confirmation Candles</label>
-                    <div class="custom-select">
-                        <select id="sloped-confirm-candles-select">
-                            <option value="0" selected>0</option>
-                            <option value="1">1</option>
-                            <option value="2">2</option>
-                            <option value="3">3</option>
-                        </select>
-                    </div>
-                </div>
-
-                <div class="filter-group" id="sloped-pivot-lookback-group" style="display: flex;">
-                    <label for="sloped-pivot-lookback-select">Pivot Lookback</label>
-                    <div class="custom-select">
-                        <select id="sloped-pivot-lookback-select" title="Bars on each side required to confirm a swing high or low">
-                            <option value="2">2</option>
-                            <option value="3">3</option>
-                            <option value="4">4</option>
-                            <option value="5" selected>5</option>
-                            <option value="6">6</option>
-                            <option value="7">7</option>
-                            <option value="8">8</option>
-                            <option value="10">10</option>
-                        </select>
-                    </div>
-                </div>
-
-                <div class="filter-group" id="sloped-anchor-source-group" style="display: flex;">
-                    <label for="sloped-anchor-source-select">Anchor Source</label>
-                    <div class="custom-select">
-                        <select id="sloped-anchor-source-select" title="Candles eligible to become trendline anchors">
-                            <option value="confirmed_pivots" selected>Confirmed Pivots</option>
-                            <option value="any_valid_candle">Any Valid Candle</option>
-                        </select>
-                    </div>
-                </div>
-
-                <div class="filter-group" id="sloped-validation-boundary-group" style="display: flex;">
-                    <label for="sloped-validation-boundary-select">Line Validation</label>
-                    <div class="custom-select">
-                        <select id="sloped-validation-boundary-select" title="Price boundary that a valid trendline may not cross">
-                            <option value="body" selected>Candle Body</option>
-                            <option value="close">Closing Price</option>
-                            <option value="wick">Candle Wick</option>
-                        </select>
-                    </div>
-                </div>
-
-                <div class="filter-group" id="sloped-tolerance-group" style="display: flex;">
-                    <label for="sloped-tolerance-select">Line Tolerance</label>
-                    <div class="custom-select">
-                        <select id="sloped-tolerance-select" title="Allowed price penetration before a trendline is invalid">
-                            <option value="0" selected>0%</option>
-                            <option value="0.005">0.5%</option>
-                            <option value="0.01">1.0%</option>
-                            <option value="0.015">1.5%</option>
-                            <option value="0.02">2.0%</option>
-                        </select>
-                    </div>
-                </div>
-
-                <div class="filter-group" id="sloped-inverse-color-group" style="display: flex;">
-                    <label class="checkbox-container" for="sloped-inverse-color-checkbox">
-                        <input type="checkbox" id="sloped-inverse-color-checkbox">
-                        <span class="checkbox-text">Inverse Color Trigger</span>
-                    </label>
-                </div>
-
-                <div class="filter-group" id="sloped-line-angle-group" style="display: flex;">
-                    <label for="sloped-line-angle-select">Minimum anchor move (%)</label>
-                    <div class="custom-select">
-                        <select id="sloped-line-angle-select">
-                            <option value="0">0%</option>
-                            <option value="2">2%</option>
-                            <option value="3" selected>3%</option>
-                            <option value="5">5%</option>
-                            <option value="8">8%</option>
-                        </select>
-                    </div>
-                </div>
-
-                <div class="filter-group" id="sloped-line-breakout-buy-group" style="display: flex;">
-                    <label class="checkbox-container" for="sloped-line-breakout-buy-checkbox" title="Enable buys when descending resistance breaks">
-                        <input type="checkbox" id="sloped-line-breakout-buy-checkbox">
-                        <span class="checkbox-text">Line Breakout Buy</span>
-                    </label>
-                </div>
-
-                <div class="filter-group" id="sloped-entry-barrier-sell-group" style="display: flex;">
-                    <label class="checkbox-container" for="sloped-entry-barrier-sell-checkbox" title="Enable protective exits below the entry low before support forms; includes ATR Stop Buffer">
-                        <input type="checkbox" id="sloped-entry-barrier-sell-checkbox">
-                        <span class="checkbox-text">Entry Barrier Sell</span>
-                    </label>
-                </div>
-
-                <div class="filter-group" id="sloped-accounting-group" style="display: flex;">
-                    <label class="checkbox-container" for="sloped-compounding-checkbox" title="Reinvest the available balance, including gains and losses. Off: use the starting-capital budget, capped by available cash.">
-                        <input type="checkbox" id="sloped-compounding-checkbox" checked>
-                        <span class="checkbox-text">Compounding</span>
-                    </label>
-                    <label for="sloped-initial-capital">Starting Capital ($)</label>
-                    <input type="number" id="sloped-initial-capital" value="10000" min="0.01" step="0.01" required style="max-width: 140px;">
-                </div>
-
-                <div class="filter-group" id="sloped-peak-reclaim-full-candle-group" style="display: flex;">
-                    <label class="checkbox-container" for="sloped-peak-reclaim-full-candle-checkbox" title="Peak Reclaim only: require a close strictly above the sell candle reference peak and buy at that close. Independent of Full Candle.">
-                        <input type="checkbox" id="sloped-peak-reclaim-full-candle-checkbox">
-                        <span class="checkbox-text">Peak Reclaim Full Candle</span>
-                    </label>
-                </div>
-
-                <div class="filter-group" id="sloped-stop-loss-group" style="display: flex;">
-                    <label for="sloped-stop-loss-select">Stop Loss</label>
-                    <div class="custom-select">
-                        <select id="sloped-stop-loss-select">
-                            <option value="none">None</option>
-                            <option value="exit_peak_reclaim" selected>Exit Peak Reclaim</option>
-                            <option value="barrier_trap_reentry">Barrier Trap Reentry</option>
-                            <option value="atr_stop_buffer">ATR Stop Buffer</option>
-                        </select>
-                    </div>
-                </div>
-
-                <div class="filter-group" id="sloped-anchor-bars-group" style="display: flex;">
-                    <label for="sloped-anchor-bars-select">Anchor Bars</label>
-                    <div class="custom-select">
-                        <select id="sloped-anchor-bars-select" title="Minimum bar distance between anchors (min_anchor_bars)">
-                            <option value="0">0</option>
-                            <option value="1">1</option>
-                            <option value="2" selected>2</option>
-                            <option value="3">3</option>
-                            <option value="4">4</option>
-                            <option value="5">5</option>
-                        </select>
-                    </div>
-                </div>
-
-                <div class="sloped-reentry-row" id="sloped-reentry-row" style="display: flex;">
-                    <div class="filter-group">
-                        <label for="sloped-reentry-mode-select">Recovery Re-entry</label>
-                        <div class="custom-select">
-                            <select id="sloped-reentry-mode-select" title="Choose how many enabled recovery signals must match on the same completed candle">
-                                <option value="none" selected>None</option>
-                                <option value="any">Any</option>
-                                <option value="any_two">Any Two</option>
-                                <option value="any_three">Any Three</option>
-                                <option value="all">All</option>
-                            </select>
-                        </div>
-                    </div>
-                    <label class="checkbox-container" for="sloped-reentry-rsi-checkbox" title="RSI(14) crosses upward through 50">
-                        <input type="checkbox" id="sloped-reentry-rsi-checkbox">
-                        <span class="checkbox-text">RSI ↑ 50</span>
-                    </label>
-                    <label class="checkbox-container" for="sloped-reentry-ema-checkbox" title="Closing price is above EMA(20)">
-                        <input type="checkbox" id="sloped-reentry-ema-checkbox">
-                        <span class="checkbox-text">Close &gt; EMA20</span>
-                    </label>
-                    <label class="checkbox-container" for="sloped-reentry-price-checkbox" title="Closing price is above the preceding five-bar high">
-                        <input type="checkbox" id="sloped-reentry-price-checkbox">
-                        <span class="checkbox-text">Close &gt; 5-Bar High</span>
-                    </label>
-                    <label class="checkbox-container" for="sloped-reentry-volume-checkbox" title="Volume is at least 1.2 times the preceding 20-bar average">
-                        <input type="checkbox" id="sloped-reentry-volume-checkbox">
-                        <span class="checkbox-text">Volume ≥ 1.2× Avg20</span>
-                    </label>
-                </div>
-                <div id="sloped-reentry-warning" class="sloped-reentry-warning" role="alert" aria-live="assertive" hidden></div>
             </div>
         </header>
+
+        <!-- Grouped Collapsible Strategy Parameters Drawer -->
+        <section id="strategy-params-drawer" class="strategy-params-drawer glass-panel" aria-label="Strategy Parameters">
+            <div class="params-drawer-grid">
+                <!-- Group 1: Geometry -->
+                <details class="param-group" id="param-group-geometry" open>
+                    <summary class="param-group-title">Trendline &amp; Channel Geometry</summary>
+                    <div class="param-group-body">
+                        <div class="filter-group" id="sloped-pivot-lookback-group" style="display: flex;">
+                            <label for="sloped-pivot-lookback-select">Pivot Lookback</label>
+                            <div class="custom-select">
+                                <select id="sloped-pivot-lookback-select" title="Bars on each side required to confirm a swing high or low">
+                                    <option value="2">2</option>
+                                    <option value="3">3</option>
+                                    <option value="4">4</option>
+                                    <option value="5" selected>5</option>
+                                    <option value="6">6</option>
+                                    <option value="7">7</option>
+                                    <option value="8">8</option>
+                                    <option value="10">10</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="filter-group" id="sloped-anchor-source-group" style="display: flex;">
+                            <label for="sloped-anchor-source-select">Anchor Source</label>
+                            <div class="custom-select">
+                                <select id="sloped-anchor-source-select" title="Candles eligible to become trendline anchors">
+                                    <option value="confirmed_pivots" selected>Confirmed Pivots</option>
+                                    <option value="any_valid_candle">Any Valid Candle</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="filter-group" id="sloped-validation-boundary-group" style="display: flex;">
+                            <label for="sloped-validation-boundary-select">Line Validation</label>
+                            <div class="custom-select">
+                                <select id="sloped-validation-boundary-select" title="Price boundary that a valid trendline may not cross">
+                                    <option value="body" selected>Candle Body</option>
+                                    <option value="close">Closing Price</option>
+                                    <option value="wick">Candle Wick</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="filter-group" id="sloped-tolerance-group" style="display: flex;">
+                            <label for="sloped-tolerance-select">Line Tolerance</label>
+                            <div class="custom-select">
+                                <select id="sloped-tolerance-select" title="Allowed price penetration before a trendline is invalid">
+                                    <option value="0" selected>0%</option>
+                                    <option value="0.005">0.5%</option>
+                                    <option value="0.01">1.0%</option>
+                                    <option value="0.015">1.5%</option>
+                                    <option value="0.02">2.0%</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="filter-group" id="sloped-anchor-bars-group" style="display: flex;">
+                            <label for="sloped-anchor-bars-select">Anchor Bars</label>
+                            <div class="custom-select">
+                                <select id="sloped-anchor-bars-select" title="Minimum bar distance between anchors (min_anchor_bars)">
+                                    <option value="0">0</option>
+                                    <option value="1">1</option>
+                                    <option value="2" selected>2</option>
+                                    <option value="3">3</option>
+                                    <option value="4">4</option>
+                                    <option value="5">5</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="filter-group" id="sloped-line-angle-group" style="display: flex;">
+                            <label for="sloped-line-angle-select">Minimum anchor move (%)</label>
+                            <div class="custom-select">
+                                <select id="sloped-line-angle-select">
+                                    <option value="0">0%</option>
+                                    <option value="2">2%</option>
+                                    <option value="3" selected>3%</option>
+                                    <option value="5">5%</option>
+                                    <option value="8">8%</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="filter-group" id="sloped-wick-group" style="display: flex;">
+                            <label class="checkbox-container" for="sloped-wick-checkbox">
+                                <input type="checkbox" id="sloped-wick-checkbox">
+                                <span class="checkbox-text">Wick Anchors</span>
+                            </label>
+                        </div>
+
+                        <div class="filter-group" id="sloped-staggered-lines-group" style="display: flex;">
+                            <label class="checkbox-container" for="sloped-staggered-lines-checkbox" title="Build tighter resistance from the latest touch and local maximum; build tighter support from later higher-low pivots">
+                                <input type="checkbox" id="sloped-staggered-lines-checkbox">
+                                <span class="checkbox-text">Staggered Lines</span>
+                            </label>
+                        </div>
+
+                        <div class="filter-group" id="sloped-adaptive-group">
+                            <label class="checkbox-container" title="Tighten both buy and sell lines with recent confirmed swings; replacements trade from the next candle">
+                                <input type="checkbox" id="sloped-adaptive-checkbox">
+                                <span class="checkbox-text">Adaptive line tightening</span>
+                            </label>
+                        </div>
+                        <div class="filter-group" id="sloped-adaptive-pivots-group">
+                            <label for="sloped-adaptive-pivots-select">Adaptive confirmation</label>
+                            <div class="custom-select">
+                                <select id="sloped-adaptive-pivots-select"><option value="1">1 candle (fast)</option><option value="2" selected>2 candles</option></select>
+                            </div>
+                        </div>
+                        <div class="filter-group" id="sloped-adaptive-margin-group">
+                            <label for="sloped-adaptive-margin-select">Minimum tightening (ATR)</label>
+                            <div class="custom-select">
+                                <select id="sloped-adaptive-margin-select"><option value="0.25" selected>0.25</option><option value="0.5">0.5</option><option value="1">1.0</option></select>
+                            </div>
+                        </div>
+
+                        <!-- Enhanced Channel Geometry -->
+                        <div class="filter-group" id="channel-mult-group" style="display: none;">
+                            <label for="channel-mult-select">Channel Width (Mult)</label>
+                            <div class="custom-select">
+                                <select id="channel-mult-select">
+                                    <option value="2.0">2.0x (Wide · 95% CI)</option>
+                                    <option value="1.8">1.8x</option>
+                                    <option value="1.7" selected>1.7x (Optimal · Balanced)</option>
+                                    <option value="1.6">1.6x (Tight · Responsive)</option>
+                                    <option value="1.5">1.5x (Ultra-Tight)</option>
+                                    <option value="1.4">1.4x</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="filter-group" id="channel-lookback-group" style="display: none;">
+                            <label for="channel-lookback-select">Lookback (Bars)</label>
+                            <div class="custom-select">
+                                <select id="channel-lookback-select">
+                                    <option value="30">30 bars (~6 wk)</option>
+                                    <option value="42">42 bars (~2 mo)</option>
+                                    <option value="50" selected>50 bars (Optimal · ~2.5 mo)</option>
+                                    <option value="63">63 bars (~3 mo)</option>
+                                    <option value="84">84 bars (~4 mo)</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="filter-group" id="channel-curl-group" style="display: none;">
+                            <label for="channel-curl-select">Channel Curl</label>
+                            <div class="custom-select">
+                                <select id="channel-curl-select">
+                                    <option value="both" selected>Both (curl buy and curl sell)</option>
+                                    <option value="buy">Curl buy</option>
+                                    <option value="sell">Curl sell</option>
+                                    <option value="none">None</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                </details>
+
+                <!-- Group 2: Entry & Breakout Triggers -->
+                <details class="param-group" id="param-group-entry" open>
+                    <summary class="param-group-title">Entry &amp; Breakout Triggers</summary>
+                    <div class="param-group-body">
+                        <div class="filter-group" id="sloped-confirm-candles-group" style="display: flex;">
+                            <label for="sloped-confirm-candles-select">Confirmation Candles</label>
+                            <div class="custom-select">
+                                <select id="sloped-confirm-candles-select">
+                                    <option value="0" selected>0</option>
+                                    <option value="1">1</option>
+                                    <option value="2">2</option>
+                                    <option value="3">3</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="filter-group" id="sloped-full-candle-group" style="display: flex;">
+                            <label class="checkbox-container" for="sloped-full-candle-checkbox" title="Use closing prices for line breaks, trap re-entry and entry protection. Peak Reclaim has its own checkbox.">
+                                <input type="checkbox" id="sloped-full-candle-checkbox">
+                                <span class="checkbox-text">Full Candle</span>
+                            </label>
+                        </div>
+
+                        <div class="filter-group" id="sloped-line-breakout-buy-group" style="display: flex;">
+                            <label class="checkbox-container" for="sloped-line-breakout-buy-checkbox" title="Enable buys when descending resistance breaks">
+                                <input type="checkbox" id="sloped-line-breakout-buy-checkbox">
+                                <span class="checkbox-text">Line Breakout Buy</span>
+                            </label>
+                        </div>
+
+                        <div class="filter-group" id="sloped-gap-up-group" style="display: flex;">
+                            <label class="checkbox-container" for="sloped-gap-up-checkbox">
+                                <input type="checkbox" id="sloped-gap-up-checkbox">
+                                <span class="checkbox-text">Gap Up</span>
+                            </label>
+                        </div>
+
+                        <div class="filter-group" id="sloped-inverse-color-group" style="display: flex;">
+                            <label class="checkbox-container" for="sloped-inverse-color-checkbox">
+                                <input type="checkbox" id="sloped-inverse-color-checkbox">
+                                <span class="checkbox-text">Inverse Color Trigger</span>
+                            </label>
+                        </div>
+
+                        <div class="sloped-reentry-row" id="sloped-reentry-row" style="display: flex;">
+                            <div class="filter-group">
+                                <label for="sloped-reentry-mode-select">Recovery Re-entry</label>
+                                <div class="custom-select">
+                                    <select id="sloped-reentry-mode-select" title="Choose how many enabled recovery signals must match on the same completed candle">
+                                        <option value="none" selected>None</option>
+                                        <option value="any">Any</option>
+                                        <option value="any_two">Any Two</option>
+                                        <option value="any_three">Any Three</option>
+                                        <option value="all">All</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <label class="checkbox-container" for="sloped-reentry-rsi-checkbox" title="RSI(14) crosses upward through 50">
+                                <input type="checkbox" id="sloped-reentry-rsi-checkbox">
+                                <span class="checkbox-text">RSI ↑ 50</span>
+                            </label>
+                            <label class="checkbox-container" for="sloped-reentry-ema-checkbox" title="Closing price is above EMA(20)">
+                                <input type="checkbox" id="sloped-reentry-ema-checkbox">
+                                <span class="checkbox-text">Close &gt; EMA20</span>
+                            </label>
+                            <label class="checkbox-container" for="sloped-reentry-price-checkbox" title="Closing price is above the preceding five-bar high">
+                                <input type="checkbox" id="sloped-reentry-price-checkbox">
+                                <span class="checkbox-text">Close &gt; 5-Bar High</span>
+                            </label>
+                            <label class="checkbox-container" for="sloped-reentry-volume-checkbox" title="Volume is at least 1.2 times the preceding 20-bar average">
+                                <input type="checkbox" id="sloped-reentry-volume-checkbox">
+                                <span class="checkbox-text">Volume ≥ 1.2× Avg20</span>
+                            </label>
+                        </div>
+                        <div id="sloped-reentry-warning" class="sloped-reentry-warning" role="alert" aria-live="assertive" hidden></div>
+
+                        <!-- Enhanced Channel Entry -->
+                        <div class="filter-group" id="channel-midline-group" style="display: none;">
+                            <label class="checkbox-container" for="channel-midline-checkbox">
+                                <input type="checkbox" id="channel-midline-checkbox">
+                                <span class="checkbox-text">Midline Cross</span>
+                            </label>
+                        </div>
+
+                        <div class="filter-group" id="channel-lower-reclaim-group" style="display: none;">
+                            <label class="checkbox-container" for="channel-lower-reclaim-checkbox">
+                                <input type="checkbox" id="channel-lower-reclaim-checkbox">
+                                <span class="checkbox-text">Lower Reclaim</span>
+                            </label>
+                        </div>
+                    </div>
+                </details>
+
+                <!-- Group 3: Stops & Exit Protection -->
+                <details class="param-group" id="param-group-stops" open>
+                    <summary class="param-group-title">Stops &amp; Exit Protection</summary>
+                    <div class="param-group-body">
+                        <div class="filter-group" id="sloped-stop-loss-group" style="display: flex;">
+                            <label for="sloped-stop-loss-select">Stop Loss</label>
+                            <div class="custom-select">
+                                <select id="sloped-stop-loss-select">
+                                    <option value="none">None</option>
+                                    <option value="exit_peak_reclaim" selected>Exit Peak Reclaim</option>
+                                    <option value="barrier_trap_reentry">Barrier Trap Reentry</option>
+                                    <option value="atr_stop_buffer">ATR Stop Buffer</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="filter-group" id="sloped-entry-barrier-sell-group" style="display: flex;">
+                            <label class="checkbox-container" for="sloped-entry-barrier-sell-checkbox" title="Enable protective exits below the entry low before support forms; includes ATR Stop Buffer">
+                                <input type="checkbox" id="sloped-entry-barrier-sell-checkbox">
+                                <span class="checkbox-text">Entry Barrier Sell</span>
+                            </label>
+                        </div>
+
+                        <div class="filter-group" id="sloped-peak-reclaim-full-candle-group" style="display: flex;">
+                            <label class="checkbox-container" for="sloped-peak-reclaim-full-candle-checkbox" title="Peak Reclaim only: require a close strictly above the sell candle reference peak and buy at that close. Independent of Full Candle.">
+                                <input type="checkbox" id="sloped-peak-reclaim-full-candle-checkbox">
+                                <span class="checkbox-text">Peak Reclaim Full Candle</span>
+                            </label>
+                        </div>
+
+                        <div class="filter-group" id="sloped-gap-down-group" style="display: flex;">
+                            <label class="checkbox-container" for="sloped-gap-down-checkbox">
+                                <input type="checkbox" id="sloped-gap-down-checkbox">
+                                <span class="checkbox-text">Gap Down</span>
+                            </label>
+                        </div>
+
+                        <!-- Enhanced Channel Stop -->
+                        <div class="filter-group" id="channel-stoploss-group" style="display: none;">
+                            <label class="checkbox-container" for="channel-stoploss-checkbox">
+                                <input type="checkbox" id="channel-stoploss-checkbox">
+                                <span class="checkbox-text">Stop Loss</span>
+                            </label>
+                        </div>
+                    </div>
+                </details>
+
+                <!-- Group 4: Sizing, Costs & Display -->
+                <details class="param-group" id="param-group-sizing" open>
+                    <summary class="param-group-title">Position Sizing, Costs &amp; Display</summary>
+                    <div class="param-group-body">
+                        <div class="filter-group" id="sloped-accounting-group" style="display: flex;">
+                            <label class="checkbox-container" for="sloped-compounding-checkbox" title="Reinvest the available balance, including gains and losses. Off: use the starting-capital budget, capped by available cash.">
+                                <input type="checkbox" id="sloped-compounding-checkbox" checked>
+                                <span class="checkbox-text">Compounding</span>
+                            </label>
+                            <label for="sloped-initial-capital">Starting Capital ($)</label>
+                            <input type="number" id="sloped-initial-capital" value="10000" min="0.01" step="0.01" required style="max-width: 120px;">
+                        </div>
+
+                        <div class="filter-group" id="sloped-costs-group" style="display: flex;">
+                            <label for="sloped-commission-input">Commission (%)</label>
+                            <input type="number" id="sloped-commission-input" class="compact-num-input" value="0.1" min="0" max="5" step="0.01">
+                            <label for="sloped-slippage-input">Slippage (%)</label>
+                            <input type="number" id="sloped-slippage-input" class="compact-num-input" value="0.05" min="0" max="5" step="0.01">
+                        </div>
+
+                        <div class="filter-group" id="sloped-trendline-labels-group" style="display: flex;">
+                            <label class="checkbox-container" for="sloped-trendline-labels-checkbox" title="Show a price-axis label only for the currently active support or resistance line">
+                                <input type="checkbox" id="sloped-trendline-labels-checkbox">
+                                <span class="checkbox-text">Active Line Labels</span>
+                            </label>
+                        </div>
+
+                        <div class="filter-group" id="compact-markers-group" style="display: flex;">
+                            <label class="checkbox-container" for="compact-markers-checkbox" title="Show compact arrow markers on chart and full trade details in the hover HUD">
+                                <input type="checkbox" id="compact-markers-checkbox">
+                                <span class="checkbox-text">Compact Markers</span>
+                            </label>
+                        </div>
+                    </div>
+                </details>
+            </div>
+        </section>
 
         <!-- Dynamic Statistics -->
         <div class="stats-row">
             <div class="stat-card glass-panel">
-                <span class="stat-label">Total P&L</span>
+                <span class="stat-label">Total P&amp;L</span>
                 <span class="stat-value" id="pnl-val">--</span>
             </div>
             <div class="stat-card glass-panel">
-                <span class="stat-label">Total P&L (%)</span>
+                <span class="stat-label">Total P&amp;L (%)</span>
                 <span class="stat-value" id="pnl-pct-val">--</span>
             </div>
             <div class="stat-card glass-panel">
-                <span class="stat-label">Buy & Hold (%)</span>
+                <span class="stat-label">Buy &amp; Hold (%)</span>
                 <span class="stat-value" id="bnh-val">--</span>
             </div>
             <div class="stat-card glass-panel">
@@ -384,9 +446,7 @@
 
         <!-- Chart Area -->
         <div class="chart-area-container">
-            <!-- Tab Content Panels -->
             <div class="tab-content">
-                <!-- REGULAR TAB — existing chart (unchanged behavior) -->
                 <div class="tab-panel active" id="panel-regular">
                     <section id="chart-window" class="chart-window" data-display-mode="normal" aria-label="Dashboard chart">
                         <header class="chart-window-header glass-panel">
@@ -410,6 +470,7 @@
                     <div class="chart-workspace" id="chart-workspace">
                         <div class="chart-main-column">
                     <div class="chart-wrapper glass-panel">
+                        <div id="chart-inspection-hud" class="chart-inspection-hud" hidden></div>
                         <div id="channel-legend" class="channel-legend" style="display: none;"></div>
                         <div id="session-zone-legend" class="session-zone-legend" hidden>
                             <span><i class="session-swatch pre-market"></i>Before hours</span>
@@ -511,8 +572,100 @@
                     </aside>
                     </div>
                     </section>
-                </div>
 
+                    <!-- Backtest Workbench Bottom Panel -->
+                    <section id="backtest-workbench" class="backtest-workbench glass-panel" aria-label="Strategy Backtest Workbench">
+                        <header class="workbench-header">
+                            <div class="workbench-tabs" role="tablist" aria-label="Backtest Report Tabs">
+                                <button type="button" class="wb-tab-btn active" data-wb-tab="overview" role="tab" aria-selected="true">Overview &amp; Equity</button>
+                                <button type="button" class="wb-tab-btn" data-wb-tab="trades" role="tab" aria-selected="false">List of Trades <span id="wb-trades-badge" class="wb-badge">0</span></button>
+                                <button type="button" class="wb-tab-btn" data-wb-tab="exits" role="tab" aria-selected="false">Exit Breakdown</button>
+                            </div>
+                            <div class="workbench-actions">
+                                <button type="button" id="export-trades-csv" class="wb-action-btn" title="Download trade ledger as CSV">Export CSV</button>
+                            </div>
+                        </header>
+
+                        <div class="workbench-body">
+                            <!-- Tab 1: Overview & Equity -->
+                            <div class="wb-panel active" id="wb-panel-overview" role="tabpanel">
+                                <div class="wb-kpi-grid">
+                                    <div class="wb-kpi"><span class="wb-kpi-label">Max Drawdown</span><span class="wb-kpi-val" id="wb-max-dd">--</span></div>
+                                    <div class="wb-kpi"><span class="wb-kpi-label">Profit Factor</span><span class="wb-kpi-val" id="wb-profit-factor">--</span></div>
+                                    <div class="wb-kpi"><span class="wb-kpi-label">Sharpe Ratio</span><span class="wb-kpi-val" id="wb-sharpe">--</span></div>
+                                    <div class="wb-kpi"><span class="wb-kpi-label">Expectancy</span><span class="wb-kpi-val" id="wb-expectancy">--</span></div>
+                                    <div class="wb-kpi"><span class="wb-kpi-label">Avg Win / Loss</span><span class="wb-kpi-val" id="wb-avg-win-loss">--</span></div>
+                                    <div class="wb-kpi"><span class="wb-kpi-label">Wins / Losses</span><span class="wb-kpi-val" id="wb-win-loss-count">--</span></div>
+                                    <div class="wb-kpi"><span class="wb-kpi-label">Long / Short</span><span class="wb-kpi-val" id="wb-long-short">--</span></div>
+                                </div>
+                                <div class="wb-charts-grid">
+                                    <div class="wb-chart-card">
+                                        <div class="wb-chart-header">
+                                            <span>Equity Curve vs. Buy &amp; Hold</span>
+                                            <span class="wb-chart-legend">
+                                                <i class="wb-dot strategy"></i>Strategy
+                                                <i class="wb-dot bnh"></i>Buy &amp; Hold
+                                            </span>
+                                        </div>
+                                        <div id="equity-chart" class="wb-chart-canvas"></div>
+                                    </div>
+                                    <div class="wb-chart-card">
+                                        <div class="wb-chart-header">
+                                            <span>Underwater Drawdown (%)</span>
+                                        </div>
+                                        <div id="drawdown-chart" class="wb-chart-canvas"></div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Tab 2: List of Trades -->
+                            <div class="wb-panel" id="wb-panel-trades" role="tabpanel">
+                                <div class="wb-table-wrap">
+                                    <table class="wb-table" id="trades-ledger-table">
+                                        <thead>
+                                            <tr>
+                                                <th data-sort="index">#</th>
+                                                <th data-sort="side">Side</th>
+                                                <th data-sort="created_at">Entry Time</th>
+                                                <th data-sort="entry_price">Entry ($)</th>
+                                                <th data-sort="closed_at">Exit Time</th>
+                                                <th data-sort="exit_price">Exit ($)</th>
+                                                <th data-sort="exit_reason">Reason</th>
+                                                <th data-sort="quantity">Shares</th>
+                                                <th data-sort="pnl_usd">Net P&amp;L ($)</th>
+                                                <th data-sort="pnl_pct">Net P&amp;L (%)</th>
+                                                <th data-sort="balance_after">Balance ($)</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="trades-ledger-body">
+                                            <tr><td colspan="11" class="wb-empty">No trades loaded.</td></tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+
+                            <!-- Tab 3: Exit Breakdown -->
+                            <div class="wb-panel" id="wb-panel-exits" role="tabpanel">
+                                <div class="wb-table-wrap">
+                                    <table class="wb-table">
+                                        <thead>
+                                            <tr>
+                                                <th>Exit Reason</th>
+                                                <th>Trades</th>
+                                                <th>Win Rate</th>
+                                                <th>Total P&amp;L ($)</th>
+                                                <th>Avg Return (%)</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="exit-breakdown-body">
+                                            <tr><td colspan="5" class="wb-empty">No exit breakdown available.</td></tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+                </div>
             </div>
         </div>
     </div>
@@ -524,6 +677,6 @@
             document.write('<script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"><\/script>');
         }
     </script>
-    <script src="/static/app.js?v=71"></script>
+    <script src="/static/app.js?v=72"></script>
 </body>
 </html>

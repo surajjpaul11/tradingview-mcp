@@ -313,14 +313,6 @@ function ensureIntradayResolutionForExtendedWindow() {
         if (resHint) resHint.textContent = '30 Minutes (30m)';
         if (rangeHint) rangeHint.textContent = '3 Months (Yahoo 60d Max Intraday)';
     }
-    if (['ytd', '1y', '5y'].includes(advActiveRange)) {
-        advActiveRange = '1d';
-        document.querySelectorAll('.adv-tf-btn').forEach(btn => {
-            btn.classList.toggle('active', btn.dataset.advRange === '1d');
-        });
-        const advHint = document.getElementById('adv-range-hint');
-        if (advHint) advHint.textContent = ADV_RANGE_CONFIG['1d'].label;
-    }
 }
 
 function getSelectedChannelMult() {
@@ -540,9 +532,39 @@ function validateReentrySelection() {
     return true;
 }
 
+const slopedCommissionInput = document.getElementById('sloped-commission-input');
+const slopedSlippageInput = document.getElementById('sloped-slippage-input');
+const slopedCostsGroup = document.getElementById('sloped-costs-group');
+const compactMarkersCheckbox = document.getElementById('compact-markers-checkbox');
+const tickerSearchInput = document.getElementById('ticker-search');
+const autoApplyCheckbox = document.getElementById('auto-apply-checkbox');
+const runBacktestBtn = document.getElementById('run-backtest-btn');
+const toggleParamsDrawerBtn = document.getElementById('toggle-params-drawer');
+const strategyParamsDrawer = document.getElementById('strategy-params-drawer');
+let dashboardDebounceTimer = null;
+
+function scheduleDashboardUpdate(immediate = false) {
+    if (autoApplyCheckbox && !autoApplyCheckbox.checked && !immediate) return;
+    if (dashboardDebounceTimer) clearTimeout(dashboardDebounceTimer);
+    if (immediate) {
+        updateDashboard();
+        return;
+    }
+    dashboardDebounceTimer = setTimeout(() => {
+        dashboardDebounceTimer = null;
+        updateDashboard();
+    }, 180);
+}
+
 let activeSlopedCosts = { commission_pct: 0.1, slippage_pct: 0.05 };
 
 function getSlopedAccountingQueryParams() {
+    const comm = slopedCommissionInput && slopedCommissionInput.value !== '' ? Number(slopedCommissionInput.value) : activeSlopedCosts.commission_pct;
+    const slip = slopedSlippageInput && slopedSlippageInput.value !== '' ? Number(slopedSlippageInput.value) : activeSlopedCosts.slippage_pct;
+    activeSlopedCosts = {
+        commission_pct: Number.isFinite(comm) && comm >= 0 ? comm : 0.1,
+        slippage_pct: Number.isFinite(slip) && slip >= 0 ? slip : 0.05,
+    };
     return `&compounding=${slopedCompoundingCheckbox?.checked !== false}&initial_capital=${Number(slopedInitialCapitalInput?.value ?? 10000)}&commission_pct=${activeSlopedCosts.commission_pct}&slippage_pct=${activeSlopedCosts.slippage_pct}`;
 }
 
@@ -566,6 +588,7 @@ function syncChannelMultVisibility(strategy) {
     if (channelCurlGroup) channelCurlGroup.style.display = isChannel ? 'flex' : 'none';
     if (slopedPeakReclaimFullCandleGroup) slopedPeakReclaimFullCandleGroup.style.display = isSloped ? 'flex' : 'none';
     if (slopedAccountingGroup) slopedAccountingGroup.style.display = isSloped ? 'flex' : 'none';
+    if (slopedCostsGroup) slopedCostsGroup.style.display = isSloped ? 'flex' : 'none';
     if (slopedLineBreakoutBuyGroup) slopedLineBreakoutBuyGroup.style.display = isSloped ? 'flex' : 'none';
     if (slopedEntryBarrierSellGroup) slopedEntryBarrierSellGroup.style.display = isSloped ? 'flex' : 'none';
     if (slopedFullCandleGroup) slopedFullCandleGroup.style.display = isSloped ? 'flex' : 'none';
@@ -585,6 +608,13 @@ function syncChannelMultVisibility(strategy) {
     if (slopedStopLossGroup) slopedStopLossGroup.style.display = isSloped ? 'flex' : 'none';
     if (slopedAnchorBarsGroup) slopedAnchorBarsGroup.style.display = isSloped ? 'flex' : 'none';
     if (slopedReentryRow) slopedReentryRow.style.display = isSloped ? 'flex' : 'none';
+
+    document.querySelectorAll('#strategy-params-drawer .param-group').forEach(group => {
+        const items = [...group.querySelectorAll('.filter-group, .sloped-reentry-row')];
+        if (!items.length) return;
+        const anyVisible = items.some(el => el.style.display !== 'none');
+        group.hidden = !anyVisible;
+    });
 }
 
 const bestParamsBadgeGroup = document.getElementById('best-params-badge-group');
@@ -827,8 +857,9 @@ async function applyBestParametersIfAvailable(strategy, symbol, { showFeedback =
             showBestParamsMessage(`Loaded saved best parameters for ${symbol} and ${strategy}.${dates}${result.data.snapshot_origin ? ` Candle snapshot: ${result.data.snapshot_origin}.` : ""}${result.data.engine_changed ? " Strategy code has changed since this snapshot was recorded." : ""}`);
         }
         if (refresh) {
+            if (slopedCommissionInput) slopedCommissionInput.value = String(activeSlopedCosts.commission_pct);
+            if (slopedSlippageInput) slopedSlippageInput.value = String(activeSlopedCosts.slippage_pct);
             await updateDashboard();
-            if (activeTab === 'advanced' && advChart) await updateAdvDashboard();
         }
         return true;
     } catch (e) {
@@ -856,17 +887,20 @@ let rsiBoundsSeries = null;
 let vixSeries = null;
 let currentVixCandles = [];
 let currentCandles = [];
+let currentTrades = [];
+let currentTradeMap = new Map();
+let allSymbols = [];
+let wbSortKey = 'index';
+let wbSortDir = 'asc';
+let equityChart = null;
+let equityStrategySeries = null;
+let equityBnhSeries = null;
+let drawdownChart = null;
+let drawdownSeries = null;
 let sessionZoneFrame = null;
 let volumeProfileFrame = null;
 let chartDataUpdateInProgress = false;
 let dashboardRequestGeneration = 0;
-
-// ----- Chart Globals (Advanced Tab) -----
-let advChart = null;
-let advCandlestickSeries = null;
-let advCurrentCandles = [];
-let advActiveRange = '1y'; // Default: 1-Year daily
-let advTrendlineSeries = [];
 
 // ----- Tab State -----
 let activeTab = 'regular';
@@ -1205,10 +1239,15 @@ function initChart() {
     chart.timeScale().subscribeVisibleTimeRangeChange(range => {
         scheduleSessionZoneRender();
         scheduleVolumeProfileRender();
-        if (!range || activeTab !== 'advanced' || chartDataUpdateInProgress) return;
+        if (!range || chartDataUpdateInProgress) return;
+        safelySetIndicatorRange(equityChart, true, range);
+        safelySetIndicatorRange(drawdownChart, true, range);
+        if (activeTab !== 'advanced') return;
         safelySetIndicatorRange(volumeChart, volumeIndicatorCheckbox?.checked, range);
         safelySetIndicatorRange(rsiChart, rsiIndicatorCheckbox?.checked, range);
     });
+
+    initCrosshairHud();
 }
 
 function createIndicatorChart(container, height) {
@@ -1442,66 +1481,222 @@ function updateIndicatorVisibility() {
 }
 
 // ============================================================
-// STEP 1b: Initialize Advanced TradingView chart
+// STEP 1b: Floating Crosshair Inspection HUD & Backtest Workbench
 // ============================================================
-function initAdvChart() {
-    const container = document.getElementById('adv-chart');
-    if (!container) return;
-
-    container.innerHTML = '';
-
-    advChart = LightweightCharts.createChart(container, {
-        ...marketChartOptions,
-        width: container.clientWidth || 800,
-        height: container.clientHeight || 500,
-        layout: {
-            background: { type: 'solid', color: 'transparent' },
-            textColor: '#94A3B8',
-        },
-        grid: {
-            vertLines: { color: 'rgba(255, 255, 255, 0.05)' },
-            horzLines: { color: 'rgba(255, 255, 255, 0.05)' },
-        },
-        timeScale: {
-            ...marketChartOptions.timeScale,
-            borderColor: 'rgba(255, 255, 255, 0.1)',
-            timeVisible: true,
-            secondsVisible: false,
-        },
-        crosshair: {
-            mode: 1,
-            vertLine: { color: '#3B82F6', labelBackgroundColor: '#3B82F6' },
-            horzLine: { color: '#3B82F6', labelBackgroundColor: '#3B82F6' }
+function initCrosshairHud() {
+    const hud = document.getElementById('chart-inspection-hud');
+    if (!chart || !candlestickSeries || !hud) return;
+    chart.subscribeCrosshairMove(param => {
+        if (!param || !param.time || !param.seriesData) {
+            hud.hidden = true;
+            return;
         }
+        const bar = param.seriesData.get(candlestickSeries);
+        if (!bar) {
+            hud.hidden = true;
+            return;
+        }
+        const candle = currentCandles.find(c => c.time === param.time);
+        const vol = candle?.volume != null ? Intl.NumberFormat(undefined, { notation: 'compact' }).format(candle.volume) : '—';
+        const dt = formatMarketChartTime(param.time, true, false);
+        const tradesAtBar = currentTradeMap.get(param.time) || [];
+        let tradeHtml = '';
+        if (tradesAtBar.length) {
+            tradeHtml = tradesAtBar.map(item => {
+                const cls = item.pnl >= 0 ? 'profit' : 'loss';
+                return `<div class="hud-trade"><strong>${item.label}</strong> <span class="${cls}">${item.detail}</span></div>`;
+            }).join('');
+        }
+        hud.innerHTML = `<div class="hud-ohlc"><span>${dt}</span><span>O ${Number(bar.open).toFixed(2)}</span><span>H ${Number(bar.high).toFixed(2)}</span><span>L ${Number(bar.low).toFixed(2)}</span><span>C ${Number(bar.close).toFixed(2)}</span><span>Vol ${vol}</span></div>${tradeHtml}`;
+        hud.hidden = false;
     });
+}
 
-    if (typeof advChart.addCandlestickSeries === 'function') {
-        advCandlestickSeries = advChart.addCandlestickSeries({
-            upColor: '#10B981',
-            downColor: '#EF4444',
-            borderVisible: false,
-            wickUpColor: '#10B981',
-            wickDownColor: '#EF4444'
+function initWorkbenchCharts() {
+    const eqEl = document.getElementById('equity-chart');
+    const ddEl = document.getElementById('drawdown-chart');
+    if (eqEl && !equityChart && typeof LightweightCharts !== 'undefined') {
+        equityChart = LightweightCharts.createChart(eqEl, {
+            ...marketChartOptions,
+            width: eqEl.clientWidth || 500,
+            height: 210,
+            layout: { background: { type: 'solid', color: 'transparent' }, textColor: '#94A3B8' },
+            grid: { vertLines: { color: 'rgba(255,255,255,0.04)' }, horzLines: { color: 'rgba(255,255,255,0.04)' } },
+            timeScale: { ...marketChartOptions.timeScale, borderColor: 'rgba(255,255,255,0.1)', timeVisible: true },
+            rightPriceScale: { borderColor: 'rgba(255,255,255,0.1)' },
         });
-    } else if (typeof advChart.addSeries === 'function' && typeof LightweightCharts.CandlestickSeries !== 'undefined') {
-        advCandlestickSeries = advChart.addSeries(LightweightCharts.CandlestickSeries, {
-            upColor: '#10B981',
-            downColor: '#EF4444',
-            borderVisible: false,
-            wickUpColor: '#10B981',
-            wickDownColor: '#EF4444'
+        equityStrategySeries = addLineSeriesCompat(equityChart, { color: '#3B82F6', lineWidth: 2, title: 'Strategy' });
+        equityBnhSeries = addLineSeriesCompat(equityChart, { color: '#94A3B8', lineWidth: 1, lineStyle: 2, title: 'B&H' });
+        new ResizeObserver(() => { if (equityChart && eqEl.clientWidth > 50) equityChart.applyOptions({ width: eqEl.clientWidth, height: 210 }); }).observe(eqEl);
+    }
+    if (ddEl && !drawdownChart && typeof LightweightCharts !== 'undefined') {
+        drawdownChart = LightweightCharts.createChart(ddEl, {
+            ...marketChartOptions,
+            width: ddEl.clientWidth || 400,
+            height: 210,
+            layout: { background: { type: 'solid', color: 'transparent' }, textColor: '#94A3B8' },
+            grid: { vertLines: { color: 'rgba(255,255,255,0.04)' }, horzLines: { color: 'rgba(255,255,255,0.04)' } },
+            timeScale: { ...marketChartOptions.timeScale, borderColor: 'rgba(255,255,255,0.1)', timeVisible: true },
+            rightPriceScale: { borderColor: 'rgba(255,255,255,0.1)' },
         });
+        if (typeof drawdownChart.addAreaSeries === 'function') {
+            drawdownSeries = drawdownChart.addAreaSeries({ lineColor: '#EF4444', topColor: 'rgba(239,68,68,0.05)', bottomColor: 'rgba(239,68,68,0.35)', lineWidth: 2 });
+        } else {
+            drawdownSeries = addLineSeriesCompat(drawdownChart, { color: '#EF4444', lineWidth: 2 });
+        }
+        new ResizeObserver(() => { if (drawdownChart && ddEl.clientWidth > 50) drawdownChart.applyOptions({ width: ddEl.clientWidth, height: 210 }); }).observe(ddEl);
+    }
+}
+
+function renderBacktestWorkbench(statsData, tradesData) {
+    const trades = Array.isArray(tradesData?.trades) ? tradesData.trades : [];
+    currentTrades = trades;
+    const badge = document.getElementById('wb-trades-badge');
+    if (badge) badge.textContent = String(trades.length);
+
+    const setText = (id, text, cls = '') => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.textContent = text;
+        el.className = 'wb-kpi-val' + (cls ? ` ${cls}` : '');
+    };
+    const maxDd = statsData?.max_drawdown_pct;
+    setText('wb-max-dd', maxDd != null ? `${Number(maxDd).toFixed(2)}%` : '--', maxDd < 0 ? 'loss' : '');
+    const pf = statsData?.profit_factor;
+    setText('wb-profit-factor', pf != null ? (pf >= 999 ? '∞' : Number(pf).toFixed(2)) : '--', pf >= 1 ? 'profit' : pf > 0 ? 'loss' : '');
+    const sharpe = statsData?.sharpe_ratio;
+    setText('wb-sharpe', sharpe != null ? Number(sharpe).toFixed(2) : '--', sharpe >= 1 ? 'profit' : '');
+    const exp = statsData?.expectancy_pct;
+    setText('wb-expectancy', exp != null ? `${exp >= 0 ? '+' : ''}${Number(exp).toFixed(2)}%` : '--', exp >= 0 ? 'profit' : 'loss');
+    const avgG = statsData?.avg_gain_pct;
+    const avgL = statsData?.avg_loss_pct;
+    setText('wb-avg-win-loss', avgG != null && avgL != null ? `+${Number(avgG).toFixed(2)}% / ${Number(avgL).toFixed(2)}%` : '--');
+    const wins = statsData?.winning_trades;
+    const losses = statsData?.losing_trades;
+    setText('wb-win-loss-count', wins != null && losses != null ? `${wins}W / ${losses}L` : '--');
+    const longs = statsData?.long_trades ?? trades.filter(t => ['buy', 'long'].includes(String(t.side || '').toLowerCase())).length;
+    const shorts = statsData?.short_trades ?? (trades.length - longs);
+    setText('wb-long-short', `${longs}L / ${shorts}S`);
+
+    initWorkbenchCharts();
+    const curve = Array.isArray(statsData?.equity_curve) ? statsData.equity_curve : [];
+    if (equityStrategySeries && equityBnhSeries) {
+        equityStrategySeries.setData(curve.map(pt => ({ time: pt.time, value: pt.strategy_equity })));
+        equityBnhSeries.setData(curve.map(pt => ({ time: pt.time, value: pt.bnh_equity })));
+        equityChart?.timeScale().fitContent();
+    }
+    if (drawdownSeries) {
+        drawdownSeries.setData(curve.map(pt => ({ time: pt.time, value: pt.drawdown_pct })));
+        drawdownChart?.timeScale().fitContent();
     }
 
-    new ResizeObserver(entries => {
-        if (advChart && container) {
-            const width = container.clientWidth || (entries[0] && entries[0].contentRect.width) || 800;
-            const height = container.clientHeight || (entries[0] && entries[0].contentRect.height) || 500;
-            if (width > 50 && height > 50) {
-                advChart.applyOptions({ width, height });
+    renderTradesLedger(trades);
+    renderExitBreakdown(trades);
+}
+
+function renderTradesLedger(trades) {
+    const tbody = document.getElementById('trades-ledger-body');
+    if (!tbody) return;
+    if (!trades.length) {
+        tbody.innerHTML = '<tr><td colspan="11" class="wb-empty">No trades for the current filter.</td></tr>';
+        return;
+    }
+    const indexed = trades.map((t, idx) => ({ ...t, index: idx + 1 }));
+    indexed.sort((a, b) => {
+        const av = a[wbSortKey] ?? '';
+        const bv = b[wbSortKey] ?? '';
+        const cmp = (typeof av === 'number' && typeof bv === 'number') ? av - bv : String(av).localeCompare(String(bv));
+        return wbSortDir === 'asc' ? cmp : -cmp;
+    });
+    tbody.innerHTML = indexed.map(t => {
+        const pnlUsd = Number(t.pnl_usd || 0);
+        const pnlPct = Number(t.pnl_pct || 0);
+        const cls = pnlPct >= 0 ? 'profit' : 'loss';
+        const sideLabel = ['buy', 'long'].includes(String(t.side || '').toLowerCase()) ? 'LONG' : 'SHORT';
+        const entryDate = t.created_at ? String(t.created_at).slice(0, 16).replace('T', ' ') : '—';
+        const exitDate = t.closed_at ? String(t.closed_at).slice(0, 16).replace('T', ' ') : 'Open';
+        const shares = t.quantity != null ? Number(t.quantity).toFixed(4).replace(/0+$/, '').replace(/\.$/, '') : '—';
+        const bal = t.balance_after != null ? `$${Number(t.balance_after).toFixed(2)}` : '—';
+        return `<tr data-entry-at="${t.created_at || ''}" data-exit-at="${t.closed_at || ''}"><td>${t.index}</td><td>${sideLabel}</td><td>${entryDate}</td><td>$${Number(t.entry_price || 0).toFixed(2)}</td><td>${exitDate}</td><td>${t.exit_price != null ? `$${Number(t.exit_price).toFixed(2)}` : '—'}</td><td>${t.exit_reason || t.entry_reason || '—'}</td><td>${shares}</td><td class="${cls}">${pnlUsd >= 0 ? '+' : '-'}$${Math.abs(pnlUsd).toFixed(2)}</td><td class="${cls}">${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(2)}%</td><td>${bal}</td></tr>`;
+    }).join('');
+
+    tbody.querySelectorAll('tr[data-entry-at]').forEach(row => {
+        row.addEventListener('click', () => {
+            if (!chart || !currentCandles.length) return;
+            const tStart = findNearestCandleTime(toChartTime(row.dataset.entryAt), currentCandles);
+            const tEnd = row.dataset.exitAt ? findNearestCandleTime(toChartTime(row.dataset.exitAt), currentCandles) : tStart;
+            const iStart = currentCandles.findIndex(c => c.time === tStart);
+            const iEnd = currentCandles.findIndex(c => c.time === tEnd);
+            if (iStart >= 0) {
+                const from = Math.max(0, iStart - 10);
+                const to = Math.min(currentCandles.length - 1, Math.max(iStart, iEnd) + 10);
+                chart.timeScale().setVisibleLogicalRange({ from: from - 0.5, to: to + 0.5 });
             }
-        }
-    }).observe(container);
+        });
+    });
+}
+
+function renderExitBreakdown(trades) {
+    const tbody = document.getElementById('exit-breakdown-body');
+    if (!tbody) return;
+    if (!trades.length) {
+        tbody.innerHTML = '<tr><td colspan="5" class="wb-empty">No exit breakdown available.</td></tr>';
+        return;
+    }
+    const groups = new Map();
+    trades.forEach(t => {
+        const key = t.exit_reason || (t.status === 'open' ? 'open' : 'signal_exit');
+        if (!groups.has(key)) groups.set(key, { count: 0, wins: 0, pnlUsd: 0, sumPct: 0 });
+        const g = groups.get(key);
+        g.count += 1;
+        if (Number(t.pnl_pct || 0) > 0) g.wins += 1;
+        g.pnlUsd += Number(t.pnl_usd || 0);
+        g.sumPct += Number(t.pnl_pct || 0);
+    });
+    tbody.innerHTML = Array.from(groups.entries()).map(([reason, g]) => {
+        const wr = ((g.wins / g.count) * 100).toFixed(1);
+        const avg = (g.sumPct / g.count).toFixed(2);
+        const cls = g.pnlUsd >= 0 ? 'profit' : 'loss';
+        return `<tr><td>${reason}</td><td>${g.count}</td><td>${wr}%</td><td class="${cls}">${g.pnlUsd >= 0 ? '+' : '-'}$${Math.abs(g.pnlUsd).toFixed(2)}</td><td class="${Number(avg) >= 0 ? 'profit' : 'loss'}">${Number(avg) >= 0 ? '+' : ''}${avg}%</td></tr>`;
+    }).join('');
+}
+
+function initBacktestWorkbench() {
+    document.querySelectorAll('.wb-tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const target = btn.dataset.wbTab;
+            document.querySelectorAll('.wb-tab-btn').forEach(b => {
+                const active = b === btn;
+                b.classList.toggle('active', active);
+                b.setAttribute('aria-selected', String(active));
+            });
+            document.querySelectorAll('.wb-panel').forEach(p => p.classList.toggle('active', p.id === `wb-panel-${target}`));
+            if (target === 'overview') {
+                equityChart?.timeScale().fitContent();
+                drawdownChart?.timeScale().fitContent();
+            }
+        });
+    });
+    document.querySelectorAll('#trades-ledger-table th[data-sort]').forEach(th => {
+        th.addEventListener('click', () => {
+            const key = th.dataset.sort;
+            if (wbSortKey === key) wbSortDir = wbSortDir === 'asc' ? 'desc' : 'asc';
+            else { wbSortKey = key; wbSortDir = 'asc'; }
+            renderTradesLedger(currentTrades);
+        });
+    });
+    document.getElementById('export-trades-csv')?.addEventListener('click', () => {
+        if (!currentTrades.length) return;
+        const cols = ['side', 'created_at', 'entry_price', 'closed_at', 'exit_price', 'exit_reason', 'quantity', 'pnl_usd', 'pnl_pct', 'balance_after'];
+        const lines = [cols.join(','), ...currentTrades.map(t => cols.map(c => JSON.stringify(t[c] ?? '')).join(','))];
+        const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${tickerSelect.value || 'trades'}_${strategySelect.value || 'strategy'}.csv`;
+        a.click();
+        URL.revokeObjectURL(url);
+    });
 }
 
 // ============================================================
@@ -1582,35 +1777,7 @@ function initTimeframeButtons() {
 
 // ============================================================
 // STEP 2b: Advanced Timeframe Handler (fetches new data)
-// ============================================================
-const ADV_RANGE_CONFIG = {
-    '1d':  { interval: '5m',  period: '1d',  label: '1 Day · 5-Min Candles' },
-    '5d':  { interval: '15m', period: '5d',  label: '5 Days · 15-Min Candles' },
-    '1mo': { interval: '1h',  period: '1mo', label: '1 Month · Hourly Candles' },
-    'ytd': { interval: '1d',  period: 'ytd', label: 'Year-to-Date · Daily Candles' },
-    '1y':  { interval: '1d',  period: '1y',  label: '1 Year · Daily Candles' },
-    '5y':  { interval: '1wk', period: '5y',  label: '5 Years · Weekly Candles' },
-};
 
-function initAdvTimeframeButtons() {
-    document.querySelectorAll('.adv-tf-btn').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-            const range = e.currentTarget.dataset.advRange;
-            if (range) {
-                advActiveRange = range;
-                // Update active state
-                document.querySelectorAll('.adv-tf-btn').forEach(b => {
-                    b.classList.toggle('active', b.dataset.advRange === range);
-                });
-                // Update hint
-                const hint = document.getElementById('adv-range-hint');
-                if (hint) hint.textContent = ADV_RANGE_CONFIG[range]?.label || range;
-                // Fetch new data
-                updateAdvDashboard();
-            }
-        });
-    });
-}
 
 // ============================================================
 // STEP 3: Load filter dropdowns from /api/filters
@@ -1641,16 +1808,32 @@ async function loadFilters() {
         }
 
         // Populate ticker dropdown
-        tickerSelect.innerHTML = '';
-        if (!data.symbols || data.symbols.length === 0) {
-            tickerSelect.innerHTML = '<option value="">No trades in DB yet</option>';
-        } else {
-            data.symbols.forEach(sym => {
+        allSymbols = Array.isArray(data.symbols) ? data.symbols : [];
+        const renderTickerOptions = (filterText = '') => {
+            const prev = tickerSelect.value;
+            const q = filterText.trim().toUpperCase();
+            const list = q ? allSymbols.filter(s => s.toUpperCase().includes(q)) : allSymbols;
+            tickerSelect.innerHTML = '';
+            if (!list.length) {
+                tickerSelect.innerHTML = '<option value="">No matching ticker</option>';
+                return;
+            }
+            list.forEach(sym => {
                 const opt = document.createElement('option');
                 opt.value = sym;
                 opt.textContent = sym;
                 tickerSelect.appendChild(opt);
             });
+            if (prev && list.includes(prev)) tickerSelect.value = prev;
+        };
+        renderTickerOptions();
+        if (tickerSearchInput) {
+            tickerSearchInput.oninput = () => renderTickerOptions(tickerSearchInput.value);
+            tickerSearchInput.onkeydown = (e) => {
+                if (e.key === 'Enter' && tickerSelect.value) {
+                    tickerSelect.dispatchEvent(new Event('change'));
+                }
+            };
         }
 
         // Populate strategy dropdown
@@ -1692,15 +1875,13 @@ async function loadFilters() {
                 setCapturedBacktestWindow({ ...capturedBacktestWindow, symbol: tickerSelect.value, snapshot_id: undefined });
             }
             await applyBestParametersIfAvailable(strategySelect.value, tickerSelect.value);
-            updateDashboard();
-            if (activeTab === 'advanced' && advChart) updateAdvDashboard();
+            scheduleDashboardUpdate(true);
         };
         strategySelect.onchange = async () => {
             setCapturedBacktestWindow();
             syncChannelMultVisibility(strategySelect.value);
             await applyBestParametersIfAvailable(strategySelect.value, tickerSelect.value);
-            updateDashboard();
-            if (activeTab === 'advanced' && advChart) updateAdvDashboard();
+            scheduleDashboardUpdate(true);
         };
         if (tradingWindowSelect) {
             tradingWindowSelect.onchange = async () => {
@@ -1712,113 +1893,23 @@ async function loadFilters() {
                 } catch (err) {
                     console.warn('[TV] Could not persist trading window:', err);
                 }
-                updateDashboard();
-                if (activeTab === 'advanced' && advChart) updateAdvDashboard();
+                scheduleDashboardUpdate(true);
                 checkMarketAndRefresh();
             };
         }
-        if (channelMultSelect) {
-            channelMultSelect.onchange = () => {
-                updateDashboard();
-                if (activeTab === 'advanced' && advChart) updateAdvDashboard();
-            };
-        }
-        if (channelLookbackSelect) {
-            channelLookbackSelect.onchange = () => {
-                updateDashboard();
-                if (activeTab === 'advanced' && advChart) updateAdvDashboard();
-            };
-        }
-        if (channelStoplossCheckbox) {
-            channelStoplossCheckbox.onchange = () => {
-                updateDashboard();
-                if (activeTab === 'advanced' && advChart) updateAdvDashboard();
-            };
-        }
-        if (channelMidlineCheckbox) {
-            channelMidlineCheckbox.onchange = () => {
-                updateDashboard();
-                if (activeTab === 'advanced' && advChart) updateAdvDashboard();
-            };
-        }
-        if (channelLowerReclaimCheckbox) {
-            channelLowerReclaimCheckbox.onchange = () => {
-                updateDashboard();
-                if (activeTab === 'advanced' && advChart) updateAdvDashboard();
-            };
-        }
-        if (channelCurlSelect) {
-            channelCurlSelect.onchange = () => {
-                updateDashboard();
-                if (activeTab === 'advanced' && advChart) updateAdvDashboard();
-            };
-        }
-        if (slopedFullCandleCheckbox) {
-            slopedFullCandleCheckbox.onchange = () => {
-                updateDashboard();
-                if (activeTab === 'advanced' && advChart) updateAdvDashboard();
-            };
-        }
-        if (slopedWickCheckbox) {
-            slopedWickCheckbox.onchange = () => {
-                updateDashboard();
-                if (activeTab === 'advanced' && advChart) updateAdvDashboard();
-            };
-        }
-        for (const checkbox of [slopedAdaptiveCheckbox, slopedGapUpCheckbox, slopedGapDownCheckbox, slopedStaggeredLinesCheckbox, slopedTrendlineLabelsCheckbox]) {
-            if (checkbox) {
-                checkbox.onchange = () => {
-                    updateDashboard();
-                    if (activeTab === 'advanced' && advChart) updateAdvDashboard();
-                };
+        for (const control of [
+            channelMultSelect, channelLookbackSelect, channelStoplossCheckbox, channelMidlineCheckbox,
+            channelLowerReclaimCheckbox, channelCurlSelect, slopedFullCandleCheckbox, slopedWickCheckbox,
+            slopedAdaptiveCheckbox, slopedGapUpCheckbox, slopedGapDownCheckbox, slopedStaggeredLinesCheckbox,
+            slopedTrendlineLabelsCheckbox, slopedConfirmCandlesSelect, slopedPivotLookbackSelect,
+            slopedAnchorSourceSelect, slopedValidationBoundarySelect, slopedToleranceSelect,
+            slopedInverseColorCheckbox, slopedAdaptivePivotsSelect, slopedAdaptiveMarginSelect,
+            slopedLineAngleSelect, slopedStopLossSelect, slopedAnchorBarsSelect,
+            slopedCommissionInput, slopedSlippageInput, compactMarkersCheckbox,
+        ]) {
+            if (control) {
+                control.onchange = () => scheduleDashboardUpdate();
             }
-        }
-        if (slopedConfirmCandlesSelect) {
-            slopedConfirmCandlesSelect.onchange = () => {
-                updateDashboard();
-                if (activeTab === 'advanced' && advChart) updateAdvDashboard();
-            };
-        }
-        if (slopedPivotLookbackSelect) {
-            slopedPivotLookbackSelect.onchange = () => {
-                updateDashboard();
-                if (activeTab === 'advanced' && advChart) updateAdvDashboard();
-            };
-        }
-        for (const select of [slopedAnchorSourceSelect, slopedValidationBoundarySelect, slopedToleranceSelect]) {
-            if (select) {
-                select.onchange = () => {
-                    updateDashboard();
-                    if (activeTab === 'advanced' && advChart) updateAdvDashboard();
-                };
-            }
-        }
-        if (slopedInverseColorCheckbox) {
-            slopedInverseColorCheckbox.onchange = () => {
-                updateDashboard();
-                if (activeTab === 'advanced' && advChart) updateAdvDashboard();
-            };
-        }
-        for (const select of [slopedAdaptivePivotsSelect, slopedAdaptiveMarginSelect]) {
-            if (select) select.onchange = () => { updateDashboard(); if (activeTab === 'advanced' && advChart) updateAdvDashboard(); };
-        }
-        if (slopedLineAngleSelect) {
-            slopedLineAngleSelect.onchange = () => {
-                updateDashboard();
-                if (activeTab === 'advanced' && advChart) updateAdvDashboard();
-            };
-        }
-        if (slopedStopLossSelect) {
-            slopedStopLossSelect.onchange = () => {
-                updateDashboard();
-                if (activeTab === 'advanced' && advChart) updateAdvDashboard();
-            };
-        }
-        if (slopedAnchorBarsSelect) {
-            slopedAnchorBarsSelect.onchange = () => {
-                updateDashboard();
-                if (activeTab === 'advanced' && advChart) updateAdvDashboard();
-            };
         }
         if (slopedReentryModeSelect) {
             slopedReentryModeSelect.onchange = () => {
@@ -1833,8 +1924,7 @@ async function loadFilters() {
                     }
                 }
                 validateReentrySelection();
-                updateDashboard();
-                if (activeTab === 'advanced' && advChart) updateAdvDashboard();
+                scheduleDashboardUpdate();
             };
         }
         for (const control of [
@@ -1846,8 +1936,7 @@ async function loadFilters() {
             if (control) {
                 control.onchange = () => {
                     validateReentrySelection();
-                    updateDashboard();
-                    if (activeTab === 'advanced' && advChart) updateAdvDashboard();
+                    scheduleDashboardUpdate();
                 };
             }
         }
@@ -1919,11 +2008,7 @@ async function checkMarketAndRefresh() {
 
         autoRefreshInFlight = true;
         try {
-            if (activeTab === 'advanced' && advChart) {
-                await updateAdvDashboard();
-            } else {
-                await updateDashboard();
-            }
+            await updateDashboard();
             renderMarketStatus(status);
         } finally {
             autoRefreshInFlight = false;
@@ -2158,7 +2243,12 @@ function buildMarkers(tradesData, sorted, strategy) {
         }
     });
 
-    const finalMarkers = Array.from(consolidatedMap.values()).map(({ markerClass, ...marker }) => marker);
+    const useCompact = Boolean(compactMarkersCheckbox?.checked);
+    const finalMarkers = Array.from(consolidatedMap.values()).map(({ markerClass, ...marker }) => {
+        if (!useCompact) return marker;
+        const dir = marker.position === 'belowBar' ? '▲' : '▼';
+        return { ...marker, text: marker.count > 1 ? `${marker.count}x ${dir}` : dir };
+    });
 
     // Buy & Hold Entry and Exit Markers (Silver color: #C0C0C0)
     const sortedTrades = [...tradesData.trades]
@@ -2677,6 +2767,24 @@ async function updateDashboard() {
         totalTradesVal.textContent = (tradesData.trades ? tradesData.trades.length : statsData.total_trades) || 0;
         lastDataRefreshAt = Date.now();
 
+        currentTradeMap = new Map();
+        (tradesData.trades || []).forEach(t => {
+            if (t.created_at && sorted.length) {
+                const et = findNearestCandleTime(toChartTime(t.created_at), sorted);
+                const list = currentTradeMap.get(et) || [];
+                list.push({ label: `${String(t.side || '').toUpperCase()} ENTRY`, detail: `$${Number(t.entry_price || 0).toFixed(2)} (${t.entry_reason || 'signal'})`, pnl: 0 });
+                currentTradeMap.set(et, list);
+            }
+            if (t.closed_at && t.exit_price != null && sorted.length) {
+                const xt = findNearestCandleTime(toChartTime(t.closed_at), sorted);
+                const list = currentTradeMap.get(xt) || [];
+                const p = Number(t.pnl_pct || 0);
+                list.push({ label: `${String(t.side || '').toUpperCase()} EXIT`, detail: `$${Number(t.exit_price).toFixed(2)} (${p >= 0 ? '+' : ''}${p.toFixed(2)}% · ${t.exit_reason || 'exit'})`, pnl: p });
+                currentTradeMap.set(xt, list);
+            }
+        });
+        renderBacktestWorkbench(statsData, tradesData);
+
     } catch (err) {
         if (isCurrentRequest()) { showBestParamsMessage(err.message, true); console.error('[TV] updateDashboard failed:', err); }
     } finally {
@@ -2685,134 +2793,18 @@ async function updateDashboard() {
 }
 
 // ============================================================
-// STEP 5: Update Advanced chart (multi-resolution)
-// ============================================================
-async function updateAdvDashboard() {
-    const symbol = tickerSelect.value;
-    const strategy = strategySelect.value || 'all';
-    if (!symbol || !advChart || !advCandlestickSeries) return;
-
-    const config = ADV_RANGE_CONFIG[advActiveRange];
-    if (!config) return;
-
-    setLoading(true, 'adv-loading');
-
-    try {
-        const windowParam = `&trading_window=${encodeURIComponent(getActiveTradingWindow())}${getCapturedWindowQuery(config.interval)}`;
-        const slopedAdvParam = (strategy === 'sloped_lines' || strategy === 'slope_lines')
-            ? `&full_candle=${getFullCandleEnabled()}&use_wick=${getWickEnabled()}&confirm_candles=${getConfirmCandles()}&pivot_lookback=${getPivotLookback()}&anchor_source=${encodeURIComponent(getAnchorSource())}&validation_boundary=${encodeURIComponent(getValidationBoundary())}&trendline_tolerance=${getTrendlineTolerance()}&gap_up=${getGapUpEnabled()}&gap_down=${getGapDownEnabled()}&staggered_lines=${getStaggeredLinesEnabled()}&inverse_color_trigger=${getInverseColorTriggerEnabled()}&line_angle=${getLineAngle()}&stop_loss_mode=${encodeURIComponent(getStopLossMode())}&min_anchor_bars=${getMinAnchorBars()}${getReentryQueryParams()}${getSlopedSignalQueryParams()}${getSlopedAccountingQueryParams()}`
-            : '';
-        const multParam = (strategy === 'enhanced_channel')
-            ? `&channel_mult=${getSelectedChannelMult()}&lookback=${getSelectedChannelLookback()}&use_stop_loss=${getChannelStoplossEnabled()}&midline_reentry=${getChannelMidlineEnabled()}&midline_cross=${getChannelMidlineEnabled()}&lower_reclaim=${getChannelLowerReclaimEnabled()}&channel_curl_mode=${encodeURIComponent(getChannelCurlMode())}&channel_inflection=${getChannelCurlEnabled()}`
-            : slopedAdvParam;
-        const candleResponse = await checkedMarketResponse(await fetch(`/api/candles?symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(config.interval)}&period=${encodeURIComponent(config.period)}${windowParam}`));
-        const candlePayload = await candleResponse.clone().json();
-        showMarketDataStatus(candlePayload);
-        const revisionParam = candlePayload.data_status?.data_revision && !candlePayload.data_status?.snapshot_id
-            ? `&data_revision=${encodeURIComponent(candlePayload.data_status.data_revision)}` : '';
-        const [candlesRes, tradesRes, statsRes] = await Promise.all([
-            Promise.resolve(candleResponse),
-            fetch(`/api/trades?symbol=${encodeURIComponent(symbol)}&strategy=${encodeURIComponent(strategy)}&timeframe=${encodeURIComponent(config.interval)}&period=${encodeURIComponent(config.period)}${windowParam}${multParam}${revisionParam}`),
-            fetch(`/api/stats?symbol=${encodeURIComponent(symbol)}&strategy=${encodeURIComponent(strategy)}&timeframe=${encodeURIComponent(config.interval)}&period=${encodeURIComponent(config.period)}${windowParam}${multParam}${revisionParam}`)
-        ]);
-        await Promise.all([tradesRes, statsRes].map(checkedMarketResponse));
-
-        const candlesData = candlesRes.ok ? await candlesRes.json() : { candles: [] };
-        const tradesData = tradesRes.ok ? await tradesRes.json() : { trades: [] };
-        const statsData = statsRes.ok ? await statsRes.json() : {};
-
-        const rawCandles = filterCandlesForVisibleSessions(candlesData.candles || []);
-        const sorted = rawCandles
-            .filter(c => c && typeof c.time === 'number' && !isNaN(c.open) && !isNaN(c.high) && !isNaN(c.low) && !isNaN(c.close))
-            .sort((a, b) => a.time - b.time)
-            .filter((c, i, arr) => i === 0 || c.time !== arr[i - 1].time);
-
-        advCurrentCandles = sorted;
-
-        advCandlestickSeries.setData(sorted);
-
-        // -- Trade Markers on Advanced Chart --
-        if (tradesData.trades && sorted.length > 0) {
-            try {
-                const finalMarkers = buildMarkers(tradesData, sorted, strategy);
-                if (typeof advCandlestickSeries.setMarkers === 'function') {
-                    advCandlestickSeries.setMarkers(finalMarkers);
-                }
-            } catch (markerErr) {
-                console.warn('[TV] Marker setting warning (adv):', markerErr);
-            }
-        } else {
-            advCandlestickSeries.setMarkers([]);
-        }
-
-        // -- Overlays on Advanced (enhanced_lines, sloped_lines, or enhanced_channel) --
-        if ((strategy === 'enhanced_lines' || strategy === 'sloped_lines') && sorted.length > 0) {
-            advChannelSeries.forEach(s => { try { advChart.removeSeries(s); } catch (_) {} });
-            advChannelSeries.length = 0;
-            updateChannelLegend('adv-channel-legend', true, strategy);
-            await fetchAndRenderTrendlines(symbol, advChart, sorted, advTrendlineSeries, strategy, getFullCandleEnabled(), config.interval, config.period, getWickEnabled(), getConfirmCandles(), getPivotLookback(), getInverseColorTriggerEnabled(), getLineAngle(), getStopLossMode(), getMinAnchorBars(), getAnchorSource(), getValidationBoundary(), getTrendlineTolerance(), getGapUpEnabled(), getGapDownEnabled(), getStaggeredLinesEnabled(), getTrendlineLabelsEnabled(), () => true, revisionParam);
-        } else if (strategy === 'enhanced_channel' && sorted.length > 0) {
-            advTrendlineSeries.forEach(s => { try { advChart.removeSeries(s); } catch (_) {} });
-            advTrendlineSeries.length = 0;
-            updateChannelLegend('adv-channel-legend', true, strategy);
-            await fetchAndRenderChannels(symbol, advChart, sorted, advChannelSeries, config.interval, config.period, () => true, revisionParam);
-        } else {
-            updateChannelLegend('adv-channel-legend', false);
-            advTrendlineSeries.forEach(s => { try { advChart.removeSeries(s); } catch (_) {} });
-            advTrendlineSeries.length = 0;
-            advChannelSeries.forEach(s => { try { advChart.removeSeries(s); } catch (_) {} });
-            advChannelSeries.length = 0;
-        }
-
-        // -- Update Top Stats Cards for Current Period --
-        const pnl = statsData.total_pnl_usd || 0;
-        const pnlSign = pnl >= 0 ? '+' : '-';
-        pnlVal.textContent = `${pnlSign}$${Math.abs(pnl).toFixed(2)}`;
-        pnlVal.className = 'stat-value' + (pnl > 0 ? ' profit' : pnl < 0 ? ' loss' : '');
-
-        const pnlPct = statsData.total_pnl_pct != null
-            ? statsData.total_pnl_pct
-            : (statsData.total_pnl_usd ? (statsData.total_pnl_usd / 100) : 0);
-        const pnlPctSign = pnlPct >= 0 ? '+' : '';
-        if (pnlPctVal) {
-            pnlPctVal.textContent = `${pnlPctSign}${Number(pnlPct).toFixed(2)}%`;
-            pnlPctVal.className = 'stat-value' + (pnlPct > 0 ? ' profit' : pnlPct < 0 ? ' loss' : '');
-        }
-
-        let bnh = statsData.buy_and_hold_pct;
-        if ((bnh == null || bnh === 0) && sorted.length >= 2) {
-            bnh = ((sorted[sorted.length - 1].close - sorted[0].close) / sorted[0].close) * 100;
-        }
-        if (bnhVal) {
-            if (bnh != null) {
-                const bnhSign = bnh >= 0 ? '+' : '';
-                bnhVal.textContent = `${bnhSign}${Number(bnh).toFixed(2)}%`;
-                bnhVal.className = 'stat-value' + (bnh > 0 ? ' profit' : bnh < 0 ? ' loss' : '');
-            } else {
-                bnhVal.textContent = '--';
-                bnhVal.className = 'stat-value';
-            }
-        }
-
-        winrateVal.textContent = `${statsData.win_rate_pct || 0}%`;
-        totalTradesVal.textContent = (tradesData.trades ? tradesData.trades.length : statsData.total_trades) || 0;
-        lastDataRefreshAt = Date.now();
-
-        // Fit content
-        advChart.timeScale().fitContent();
-
-    } catch (err) {
-        showBestParamsMessage(err.message, true); console.error('[TV-ADV] updateAdvDashboard failed:', err);
-    } finally {
-        setLoading(false, 'adv-loading');
-    }
-}
-
-// ============================================================
 // Bootstrap — runs once DOM scripts have executed
 // ============================================================
 (function bootstrap() {
     initChartWindowControls();
+    initBacktestWorkbench();
+    toggleParamsDrawerBtn?.addEventListener('click', () => {
+        if (!strategyParamsDrawer) return;
+        const nextHidden = !strategyParamsDrawer.hidden;
+        strategyParamsDrawer.hidden = nextHidden;
+        toggleParamsDrawerBtn.setAttribute('aria-expanded', String(!nextHidden));
+    });
+    runBacktestBtn?.addEventListener('click', () => updateDashboard());
     document.getElementById('saved-window-clear')?.addEventListener('click', () => setTimeframe(activeTimeframe));
     try {
         if (typeof LightweightCharts === 'undefined') {
@@ -2832,8 +2824,7 @@ async function updateAdvDashboard() {
     [slopedLineBreakoutBuyCheckbox, slopedEntryBarrierSellCheckbox, slopedPeakReclaimFullCandleCheckbox, slopedCompoundingCheckbox, slopedInitialCapitalInput].forEach(control => {
         control?.addEventListener('change', () => {
             if (control === slopedInitialCapitalInput && !control.reportValidity()) return;
-            updateDashboard();
-            if (activeTab === 'advanced' && advChart) updateAdvDashboard();
+            scheduleDashboardUpdate();
         });
     });
     initTabs();

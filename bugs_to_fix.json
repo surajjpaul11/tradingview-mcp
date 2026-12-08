@@ -193,6 +193,18 @@
       "fixed": true,
       "fixed_in": "",
       "verified": "14 JS unit tests and 29 Python chart/market-store tests pass; charts lint and build pass. Live Hyperliquid on a local server: BTC 1m/1h/4h/12h/1d Max, 1h 7d, 2h 1Y and 30m 3M all return complete history; /api/stats for 1h and 1m Max returns 200. Browser: clicking 1Y on 1m shows the warning, choosing '4h \u00b7 1Y' loads the chart; no console errors."
+    },
+    {
+      "id": "BUG-012",
+      "title": "One bad ticker pauses Yahoo downloads for every dashboard sharing the market database",
+      "found": "2026-12-08",
+      "branch": "tradingview-claude",
+      "symptom": "After requesting an empty or unknown Yahoo symbol, every uncached Yahoo chart on all dashboards (ports 8000-8003) returned 503 with that symbol's error ('Empty ticker name') for 60+ seconds.",
+      "cause": "The store applied any refresh failure to the provider-wide 'provider:yahoo' cooldown. With one shared ~/.tradingview-mcp database the cooldown is shared by every process, so a symbol-specific error paused Yahoo for all symbols and apps.",
+      "fix": "MarketDataStore.history rejects invalid symbols (empty, spaces, over 32 chars, unexpected characters) before any download. Symbol-specific failures (empty result, ValueError or HTTP 404 from the provider) raise SymbolUnavailable and pause only that series; provider-wide errors (rate limits, network) still pause the provider. HTTP status stays 503 with Retry-After.",
+      "fixed": true,
+      "fixed_in": "",
+      "verified": "154 Python tests pass, including new tests for invalid symbols and symbol-specific failures. Live: see commit message."
     }
   ]
 }

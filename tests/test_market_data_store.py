@@ -88,6 +88,34 @@ class StoreTests(unittest.TestCase):
             self.store.history(Series('yahoo','SPY','1d'), self.start, self.end, self.fetch)
         self.assertEqual(self.calls, [])
 
+    def test_invalid_symbol_is_rejected_before_any_download(self):
+        for bad in ('', '   ', 'AA PL', 'A' * 40, 'SPY;DROP'):
+            with self.assertRaises(ValueError):
+                self.store.history(Series('yahoo', bad, '1d'), self.start, self.end, self.fetch)
+        self.assertEqual(self.calls, [])
+        self.history()  # Yahoo is not paused for valid symbols
+        self.assertEqual(len(self.calls), 1)
+
+    def test_symbol_specific_failures_pause_only_that_symbol(self):
+        from tradingview_mcp.core.services.market_data_store import SymbolUnavailable
+        def empty(a, b):
+            return []
+        def bad_ticker(a, b):
+            raise ValueError('No such ticker')
+        def not_found(a, b):
+            class Response: status_code = 404
+            error = OSError('HTTP Error 404: ')
+            error.response = Response()
+            raise error
+        for failing in (empty, bad_ticker, not_found):
+            with self.assertRaises(SymbolUnavailable):
+                self.store.history(Series('yahoo', 'NOSUCH' + failing.__name__.upper(), '1d'), self.start, self.end, failing)
+        self.history()  # another symbol still downloads at once
+        self.assertEqual(len(self.calls), 1)
+        with self.assertRaises(MarketDataUnavailable):  # the bad symbol itself is still paused
+            self.store.history(Series('yahoo', 'NOSUCHEMPTY', '1d'), self.start, self.end, self.fetch)
+        self.assertEqual(len(self.calls), 1)
+
     def test_stale_reads_return_immediately_and_failure_preserves_generation(self):
         first = self.history()
         self.now += 120

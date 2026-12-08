@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -27,6 +28,32 @@ class MarketDataUnavailable(RuntimeError):
     def __init__(self, message, retry_after=60):
         super().__init__(message)
         self.retry_after = max(1, int(retry_after))
+
+
+class SymbolUnavailable(MarketDataUnavailable):
+    """A failure specific to one symbol/window (unknown ticker, no data). It pauses
+    only that series, never the provider for every symbol and process."""
+
+
+# Yahoo (BRK-B, ^GSPC, EURUSD=X, 0700.HK) and Hyperliquid (BTC, kPEPE, @107, PURR/USDC) symbols.
+_SYMBOL_PATTERN = re.compile(r'[A-Za-z0-9^=.\-/@_:]{1,32}')
+
+
+def is_symbol_specific(error):
+    """Errors caused by the symbol/window itself rather than the provider being down
+    or rate limiting: bad input (ValueError) and HTTP 404 (unknown ticker)."""
+    if isinstance(error, (SymbolUnavailable, ValueError)):
+        return True
+    response = getattr(error, 'response', None)
+    status = getattr(response, 'status_code', None) or getattr(error, 'status_code', None)
+    return status == 404
+
+
+def validate_symbol(symbol):
+    clean = (symbol or '').strip()
+    if not _SYMBOL_PATTERN.fullmatch(clean):
+        raise ValueError(f'Invalid symbol {symbol!r}')
+    return clean
 
 
 @dataclass(frozen=True)
@@ -273,6 +300,7 @@ class MarketDataStore:
                 *, require_complete=True, revision=None, snapshot_id=None):
         if start >= end:
             raise ValueError('History start must precede end')
+        validate_symbol(series.symbol)
         if snapshot_id:
             return self.snapshot_history(snapshot_id, series, start, end)
         info, generation, coverage, rows, state, provider = self._read(series, start, end, revision)
@@ -358,6 +386,10 @@ class MarketDataStore:
                         delay = max(delay, int(headers.get('Retry-After', 0)))
                     except (TypeError, ValueError):
                         pass
+                if error is not None and key.startswith('provider:') and is_symbol_specific(error):
+                    # One bad symbol must not pause the provider for everyone.
+                    db.execute('UPDATE fetch_state SET lease_owner=NULL,lease_until=0 WHERE key=? AND lease_owner=?', (key, owner))
+                    continue
                 db.execute('UPDATE fetch_state SET lease_owner=NULL,lease_until=0,retry_at=?,error=?,failures=?,last_success=CASE WHEN ? IS NULL THEN ? ELSE last_success END WHERE key=? AND lease_owner=?',
                            (now + delay if error else 0, str(error) if error else None, failures,
                             str(error) if error else None, now, key, owner))
@@ -403,7 +435,7 @@ class MarketDataStore:
                 downloaded = downloaded if isinstance(downloaded, Download) else Download(downloaded)
                 validated = self._validate(downloaded.candles, a, b)
                 if not validated and not downloaded.allow_empty:
-                    raise MarketDataUnavailable('Provider returned no usable candles; cached history was preserved')
+                    raise SymbolUnavailable('Provider returned no usable candles; cached history was preserved')
                 downloads.append((a, b, downloaded, validated))
             if series.price_basis == 'adjusted' and coverage and not audit:
                 # A changed overlap can indicate a dividend/split adjustment affecting
@@ -446,7 +478,8 @@ class MarketDataStore:
             self._release(keys, owner, exc)
             if isinstance(exc, MarketDataUnavailable):
                 raise
-            raise MarketDataUnavailable(str(exc), getattr(exc, 'retry_after', 60)) from exc
+            kind = SymbolUnavailable if is_symbol_specific(exc) else MarketDataUnavailable
+            raise kind(str(exc), getattr(exc, 'retry_after', 60)) from exc
 
     @staticmethod
     def _prune(db, series_id, active, now):

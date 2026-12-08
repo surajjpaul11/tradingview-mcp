@@ -54,7 +54,7 @@ try{
     }
     return count;
   },color);
-  const selectDrawing=async(color)=>{
+  const selectDrawing=async(color,{expectSelected=true}={})=>{
     const position=await page.locator('.lightweight-chart').first().evaluate((element,color)=>{
       const bounds=element.getBoundingClientRect();
       for(const canvas of element.querySelectorAll('canvas')){
@@ -71,7 +71,8 @@ try{
     assert.ok(position,`visible ${color} drawing to select`);
     await page.waitForTimeout(550);
     await page.locator('.lightweight-chart').first().click({position});
-    await page.waitForFunction(()=>Boolean(document.querySelector('.lightweight-chart').dataset.selectedDrawingId));
+    if(expectSelected)await page.waitForFunction(()=>Boolean(document.querySelector('.lightweight-chart').dataset.selectedDrawingId));
+    else await page.waitForTimeout(400);
   };
   assert.equal(await page.getByRole('button',{name:'Delete selected drawing'}).isDisabled(),true);
   await page.locator('.chart-widget').first().getByRole('button',{name:'Line',exact:true}).click();
@@ -132,6 +133,18 @@ try{
   await page.waitForTimeout(550);await firstChartBody.click({position:{x:650,y:210}});
   await page.waitForTimeout(550);await firstChartBody.click({position:{x:400,y:120}});
   await page.waitForFunction(()=>document.querySelector('.lightweight-chart').dataset.drawingCount==='2');
+  // While Line feedback is open it owns chart clicks: your own drawings can't be selected or deleted.
+  const feedbackToggle=page.locator('.chart-widget').first().getByRole('button',{name:'Line feedback',exact:true});
+  await feedbackToggle.click();
+  await page.waitForFunction(()=>document.querySelector('.chart-widget [aria-expanded="true"]'));
+  await selectDrawing('line',{expectSelected:false});
+  assert.equal(await page.locator('.lightweight-chart').first().getAttribute('data-selected-drawing-id'),'','feedback mode must not select your drawings');
+  assert.equal(await page.getByRole('button',{name:'Delete selected drawing'}).first().isDisabled(),true);
+  await page.keyboard.press('Delete');await page.keyboard.press('Backspace');await page.waitForTimeout(200);
+  assert.equal(await page.locator('.lightweight-chart').first().getAttribute('data-drawing-count'),'2','feedback mode must not delete your drawings');
+  assert.equal(await page.locator('.drawing-selection-hint').count(),0,'selection hint is hidden in feedback mode');
+  await feedbackToggle.click();
+  await page.waitForFunction(()=>!document.querySelector('.chart-widget [aria-expanded="true"]'));
   await page.locator('.chart-widget').first().getByRole('button',{name:'Undo last drawing'}).click();
   await page.waitForFunction(()=>Number(document.querySelector('.chart-widget .lightweight-chart')?.dataset.drawingCount)===1);
   await page.locator('.chart-widget').first().getByRole('button',{name:'Channel'}).click();

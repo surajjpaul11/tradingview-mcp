@@ -1,4 +1,4 @@
-import { findRange } from '../timeframes.js';
+import { rangePeriod } from '../timeframes.js';
 
 const pendingHistory = new Map();
 export const historyRequestKey=(symbol,resolutionId,rangeId,tradingWindow,backtestWindow)=>
@@ -12,12 +12,11 @@ export function snapshotApplies(symbol,resolutionId,tradingWindow,window){
 }
 
 async function loadChartHistory(symbol, resolutionId, rangeId, signal, tradingWindow = 'regular market', backtestWindow = null) {
-  const range = findRange(rangeId);
   const query = new URLSearchParams({
     source: symbol.source,
     symbol: symbol.id,
     timeframe: resolutionId,
-    period: range.period,
+    period: rangePeriod(symbol.source, rangeId),
     trading_window: tradingWindow,
   });
   if (backtestWindow) {

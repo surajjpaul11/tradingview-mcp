@@ -181,6 +181,18 @@
       "fix": "Add step-by-step drawing guidance, live canvas previews and anchor handles, Escape/Cancel, retained anchors on invalid channel baselines, logical-scale coordinate conversion and primitive rendering that leaves candle scales unchanged. Rebuild the served chart bundle.",
       "verified": "Chart production build and lint pass; 12 JavaScript unit tests and 3 chart workspace Python tests pass. Headless Chrome verifies painted line/channel previews and completed shapes, retained invalid channel anchors, Escape/Cancel, undo, saved drawing rendering after reload, clearing, and no page errors.",
       "fixed_in": "Working tree (uncommitted)"
+    },
+    {
+      "id": "BUG-011",
+      "title": "Hyperliquid charts: unexplained invalid timeline/candle pairs, 1W shows 6 days, intraday Max breaks strategy overlays",
+      "found": "2026-12-06",
+      "branch": "tradingview-claude",
+      "symptom": "Unavailable resolution/timeline buttons only explained themselves in a hover tooltip. On Hyperliquid the 1W timeline loaded about 6 days. Intraday resolutions with Max loaded the chart but Stats/Trades/Trendlines failed with 'Provider retention limit'. (The chart errors reported on 2026-12-06 were network timeouts to api.hyperliquid.xyz, not this bug.)",
+      "cause": "Hyperliquid candleSnapshot serves only the latest 5000 candles per interval. Max requested history from 1970, so require_complete strategy endpoints saw incomplete coverage. 1W used Yahoo's '5d' trading-week period for 24/7 markets.",
+      "fix": "Clicking an unavailable pair shows an inline warning with the reason and one-click valid combinations (keep candle size or keep timeline); saved layouts with an invalid pair show it too. Hyperliquid 1W requests '7d'. Hyperliquid Max is clamped server-side to the retained 4990 base candles and labelled 'Max (\u2248N)'. Rebuilt the served chart bundle.",
+      "fixed": true,
+      "fixed_in": "",
+      "verified": "14 JS unit tests and 29 Python chart/market-store tests pass; charts lint and build pass. Live Hyperliquid on a local server: BTC 1m/1h/4h/12h/1d Max, 1h 7d, 2h 1Y and 30m 3M all return complete history; /api/stats for 1h and 1m Max returns 200. Browser: clicking 1Y on 1m shows the warning, choosing '4h \u00b7 1Y' loads the chart; no console errors."
     }
   ]
 }

@@ -32,7 +32,7 @@ from tradingview_mcp.core.services.market_hours import (
 )
 
 from tradingview_mcp.core.services.market_data_store import (
-    Series, Download, History, MarketDataUnavailable, get_market_store, request_bounds, yahoo_request_bounds,
+    Series, Download, History, MarketDataUnavailable, SymbolUnavailable, get_market_store, request_bounds, yahoo_request_bounds,
 )
 
 _history_context = ContextVar('history_context', default=None)
@@ -434,7 +434,9 @@ def _download_market_candles(yf_symbol: str, timeframe: str = "1d", period: str 
         raise
 
     if not candles:
-        raise MarketDataUnavailable(f"Yahoo returned no usable candles for {yf_symbol}; it may be rate limited or the requested window has no data")
+        # yfinance raises YFRateLimitError for rate limits, so an empty frame is
+        # specific to this symbol/window and must not pause Yahoo for every symbol.
+        raise SymbolUnavailable(f"Yahoo returned no usable candles for {yf_symbol}; the symbol may not exist or the requested window has no data")
     return candles, tf, actual_period
 
 

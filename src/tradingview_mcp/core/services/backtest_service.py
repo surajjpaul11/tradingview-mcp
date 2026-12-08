@@ -55,6 +55,7 @@ _STRATEGY_LABELS = {
     "ema21":        "EMA 21 Price Crossover (Long + Short)",
     "enhanced_channel": "Enhanced Channel (MTF Regression Channel Bounce)",
     "sloped_lines": "Sloped Lines (Alternating Trendline Breakout)",
+    "finding_peak": "Finding Peak (Weekly Reversal)",
     "volume_price_breakout": "Volume-Confirmed Price Breakout",
     "resistance_lines": "Resistance Lines (Horizontal S/R Bounce, Long Only)",
     "liquidity_exhaustion": "Liquidity & Capitulation Exhaustion (Macro Term Structure + Credit)",
@@ -664,6 +665,15 @@ def _get_dynamic_runner(file_name: str, func_name: str):
         return strategy_func(candles, **kwargs)
     return runner
 
+_finding_peak = _get_dynamic_runner("finding_peak_strategy.py", "run_finding_peak")
+
+
+def _finding_peak_trades(candles, **kwargs):
+    if not candles or len(candles[0]["date"]) != 10:
+        return []
+    return _finding_peak(candles, **kwargs).get("trades", [])
+
+
 _STRATEGY_MAP = {
     "rsi":          _run_rsi,
     "bollinger":    _run_bollinger,
@@ -679,6 +689,7 @@ _STRATEGY_MAP = {
     "volatility_harvester": _get_dynamic_runner("volatility_harvester_strategy.py", "run_volatility_harvester"),
     "ema21":        _run_ema21,
     "enhanced_channel": _get_dynamic_runner("enhanced_channel_strategy.py", "run_enhanced_channel_trades"),
+    "finding_peak": _finding_peak_trades,
     "sloped_lines": _get_dynamic_runner("sloped_lines_strategy.py", "run_sloped_lines_trades"),
     "volume_price_breakout": run_volume_price_breakout,
     "resistance_lines": _get_dynamic_runner("resistance_lines_strategy.py", "run_resistance_lines"),
@@ -837,6 +848,22 @@ def _calc_metrics(trades: list[dict], initial_capital: float, interval: str = "1
     }
 
 
+def _finding_peak_metrics(result, initial_capital):
+    trades = result["trades"]
+    metrics = _calc_metrics(trades, initial_capital)
+    final = result["final_capital"]
+    total_return = 100 * (final / initial_capital - 1)
+    drawdown = result["max_drawdown_pct"]
+    values = [initial_capital, *(row["equity"] for row in result["equity_curve"])]
+    returns = [b / a - 1 for a, b in zip(values, values[1:]) if a > 0]
+    volatility = statistics.stdev(returns) if len(returns) > 1 else 0
+    metrics.update(final_capital=round(final, 2), total_return_pct=round(total_return, 2),
+                   max_drawdown_pct=round(drawdown, 2),
+                   sharpe_ratio=round(statistics.mean(returns) / volatility * math.sqrt(252), 2) if volatility else 0,
+                   calmar_ratio=round(total_return / -drawdown, 2) if drawdown else 0)
+    return trades, metrics, round(100 * (result["buy_and_hold"]["final_capital"] / initial_capital - 1), 2)
+
+
 def _buy_and_hold_return(candles: list[dict]) -> float:
     if len(candles) < 2:
         return 0.0
@@ -867,6 +894,9 @@ def run_backtest(
     if interval not in _VALID_INTERVALS:
         return {"error": f"Invalid interval '{interval}'. Choose: 1d or 1h"}
 
+    if strategy == "finding_peak" and interval != "1d":
+        return {"error": "Finding Peak requires daily candles for weekly aggregation"}
+
     try:
         candles = _completed_candles(_fetch_ohlcv(symbol, period, interval), symbol, interval)
     except Exception as e:
@@ -886,14 +916,21 @@ def run_backtest(
     except Exception:
         pass
 
-    try:
-        raw_trades = _STRATEGY_MAP[strategy](candles, **strat_kwargs)
-    except TypeError:
-        raw_trades = _STRATEGY_MAP[strategy](candles)
-
-    trades     = _apply_costs(raw_trades, commission_pct, slippage_pct)
-    metrics    = _calc_metrics(trades, initial_capital, interval)
-    bnh        = _buy_and_hold_return(candles)
+    finding_peak = None
+    if strategy == "finding_peak":
+        finding_peak = _finding_peak(candles, symbol=symbol.upper(), initial_capital=initial_capital,
+                                     commission_pct=commission_pct, slippage_pct=slippage_pct, **strat_kwargs)
+        if "error" in finding_peak:
+            return finding_peak
+        trades, metrics, bnh = _finding_peak_metrics(finding_peak, initial_capital)
+    else:
+        try:
+            raw_trades = _STRATEGY_MAP[strategy](candles, **strat_kwargs)
+        except TypeError:
+            raw_trades = _STRATEGY_MAP[strategy](candles)
+        trades = _apply_costs(raw_trades, commission_pct, slippage_pct)
+        metrics = _calc_metrics(trades, initial_capital, interval)
+        bnh = _buy_and_hold_return(candles)
 
     result = {
         "symbol":                  symbol.upper(),
@@ -917,11 +954,16 @@ def run_backtest(
         "timestamp":               datetime.now(timezone.utc).isoformat(),
     }
 
+    if finding_peak is not None:
+        result.update({key: finding_peak[key] for key in
+                       ("signals", "pending_signals", "executions", "open_position", "missing_weeks",
+                        "defensive_spells", "false_breaks_within_four_weeks")})
     if include_trade_log:
-        result["trade_log"] = _build_trade_log(trades, initial_capital)
+        result["trade_log"] = finding_peak["trades"] if finding_peak else _build_trade_log(trades, initial_capital)
 
     if include_equity_curve:
-        result["equity_curve"] = _build_equity_curve(trades, initial_capital)
+        result["equity_curve"] = (finding_peak["equity_curve"] if finding_peak
+                                  else _build_equity_curve(trades, initial_capital))
 
     return result
 
@@ -952,9 +994,17 @@ def compare_strategies(
 
     results = []
     for strat, fn in _STRATEGY_MAP.items():
-        raw    = fn(candles)
-        trades = _apply_costs(raw, commission_pct, slippage_pct)
-        m      = _calc_metrics(trades, initial_capital, interval)
+        if strat == "finding_peak":
+            if interval != "1d":
+                continue
+            peak = _finding_peak(candles, initial_capital=initial_capital,
+                                 commission_pct=commission_pct, slippage_pct=slippage_pct)
+            if "error" in peak:
+                continue
+            _, m, _ = _finding_peak_metrics(peak, initial_capital)
+        else:
+            trades = _apply_costs(fn(candles), commission_pct, slippage_pct)
+            m = _calc_metrics(trades, initial_capital, interval)
         results.append({
             "strategy":         strat,
             "strategy_label":   _STRATEGY_LABELS[strat],
@@ -1034,6 +1084,9 @@ def walk_forward_backtest(
     if not (0.5 <= train_ratio <= 0.9):
         return {"error": "train_ratio must be between 0.5 and 0.9"}
 
+    if strategy == "finding_peak" and interval != "1d":
+        return {"error": "Finding Peak requires daily candles for weekly aggregation"}
+
     try:
         candles = _completed_candles(_fetch_ohlcv(symbol, period, interval), symbol, interval)
     except Exception as e:
@@ -1048,6 +1101,7 @@ def walk_forward_backtest(
 
     folds: list[dict]   = []
     all_test_trades: list[dict] = []
+    peak_test_curves = []
 
     for fold_i in range(n_splits):
         start  = fold_i * fold_size
@@ -1061,15 +1115,26 @@ def walk_forward_backtest(
         if len(train_c) < 20 or len(test_c) < 5:
             continue
 
-        train_t = _apply_costs(fn(train_c), commission_pct, slippage_pct)
-        # Preserve causal indicator and pivot history from the training slice.
-        # Score only trades opened in the test slice; positions spanning the
-        # split are intentionally excluded until a portfolio carry model exists.
-        test_start = test_c[0]["date"]
-        test_raw = [t for t in fn(window) if t["entry_date"] >= test_start]
-        test_t = _apply_costs(test_raw, commission_pct, slippage_pct)
-        train_m = _calc_metrics(train_t, initial_capital, interval)
-        test_m  = _calc_metrics(test_t,  initial_capital, interval)
+        if strategy == "finding_peak":
+            settings = dict(initial_capital=initial_capital, commission_pct=commission_pct,
+                            slippage_pct=slippage_pct)
+            train = _finding_peak(candles[:start + split], start_date=train_c[0]["date"], **settings)
+            test = _finding_peak(candles[:end], start_date=test_c[0]["date"], **settings)
+            if "error" in train or "error" in test:
+                continue
+            _, train_m, _ = _finding_peak_metrics(train, initial_capital)
+            test_t, test_m, _ = _finding_peak_metrics(test, initial_capital)
+            peak_test_curves.append(test["equity_curve"])
+        else:
+            train_t = _apply_costs(fn(train_c), commission_pct, slippage_pct)
+            # Preserve causal indicator and pivot history from the training slice.
+            # Score only trades opened in the test slice; positions spanning the
+            # split are intentionally excluded until a portfolio carry model exists.
+            test_start = test_c[0]["date"]
+            test_raw = [t for t in fn(window) if t["entry_date"] >= test_start]
+            test_t = _apply_costs(test_raw, commission_pct, slippage_pct)
+            train_m = _calc_metrics(train_t, initial_capital, interval)
+            test_m  = _calc_metrics(test_t,  initial_capital, interval)
 
         all_test_trades.extend(test_t)
 
@@ -1109,7 +1174,22 @@ def walk_forward_backtest(
     valid_scores = [f["fold_robustness_score"] for f in folds
                     if f["fold_robustness_score"] is not None]
     avg_robust = round(statistics.mean(valid_scores), 2) if valid_scores else None
-    oos_m      = _calc_metrics(all_test_trades, initial_capital, interval)
+    if strategy == "finding_peak":
+        balance, peak, max_drawdown = initial_capital, initial_capital, 0.0
+        equity_curve = []
+        for curve in peak_test_curves:
+            starting_balance = balance
+            for row in curve:
+                balance = starting_balance * row["equity"] / initial_capital
+                peak = max(peak, balance)
+                max_drawdown = min(max_drawdown, 100 * (balance / peak - 1))
+                equity_curve.append({**row, "equity": balance})
+        combined = {"trades": all_test_trades, "equity_curve": equity_curve,
+                    "final_capital": balance, "max_drawdown_pct": max_drawdown,
+                    "buy_and_hold": {"final_capital": initial_capital}}
+        _, oos_m, _ = _finding_peak_metrics(combined, initial_capital)
+    else:
+        oos_m = _calc_metrics(all_test_trades, initial_capital, interval)
 
     if len(valid_scores) != len(folds) or oos_m["total_trades"] < 5:
         verdict = "INSUFFICIENT EVIDENCE — too few trades or inactive/unprofitable training folds"

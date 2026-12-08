@@ -3011,6 +3011,7 @@ def backtest_strategy(
                                 'enhanced_lines' — Channel trend following with volume-weighted bounce trading
                                 'volume_price_breakout' — New price high with a 3% gain and 2x prior volume; next-open entry
                                 'resistance_lines' — Horizontal S/R levels: buy support bounce (reversal candle), sell at resistance bounce
+                                'finding_peak' — Weekly reversal with shares and cash (daily input)
                                 'liquidity_exhaustion' — Macro cycle liquidity: VIX term-structure backwardation bottoms, credit divergence tops
         period:               Historical data period: '1mo', '3mo', '6mo', '1y', '2y'
         initial_capital:      Starting capital in USD (default: $10,000)

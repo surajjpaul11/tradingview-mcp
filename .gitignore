@@ -12,6 +12,7 @@ __pycache__/
 .DS_Store
 .idea/
 .codex/
+.gemini/
 scratch/
 strategies/**/trades.db
 .env# Byte-compiled / optimized / DLL files
@@ -233,3 +234,4 @@ scripts/fetch_nyse_tickers.py
 !.claude/restore_loops.py
 loops.state.json
 data/
+.claude/settings.local.json

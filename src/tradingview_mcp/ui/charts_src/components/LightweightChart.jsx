@@ -27,9 +27,11 @@ function linePoints(line,candles){
   const start=Number(line.start_time)||unix(line.start_date); const end=Number(line.end_time)||unix(line.end_date);
   return start&&end?[{time:nearest(start,candles),value:Number(line.start_price)},{time:nearest(end,candles),value:Number(line.end_price)}]:[];
 }
-export default function LightweightChart({symbol,pane,strategyData,drawingTool,onDrawingProgress,onDrawingComplete,onDrawingCancel,onStatusChange}){
+export default function LightweightChart({symbol,pane,strategyData,drawingTool,selectedDrawingId,onDrawingSelect,onDrawingProgress,onDrawingComplete,onDrawingCancel,onStatusChange}){
   const containerRef=useRef(null); const chartRef=useRef(null); const seriesRef=useRef(null); const markerRef=useRef(null); const overlayRef=useRef([]); const drawingPrimitiveRef=useRef(null);
   const drawingToolRef=useRef(drawingTool); const drawingStateRef=useRef({tool:drawingTool,points:[]}); const drawingCompleteRef=useRef(onDrawingComplete); const drawingProgressRef=useRef(onDrawingProgress);
+  const drawingSelectRef=useRef(onDrawingSelect);
+  useLayoutEffect(()=>{drawingSelectRef.current=onDrawingSelect;},[onDrawingSelect]);
   const intervalRef=useRef(findResolution(pane.resolution).seconds);
   const candlesRef=useRef([]); const [candles,setCandles]=useState([]); const [selected,setSelected]=useState(null);
   useLayoutEffect(()=>{drawingToolRef.current=drawingTool;drawingCompleteRef.current=onDrawingComplete;drawingProgressRef.current=onDrawingProgress;if(drawingStateRef.current.tool!==drawingTool)drawingStateRef.current={tool:drawingTool,points:[]};},[drawingTool,onDrawingComplete,onDrawingProgress]);
@@ -81,6 +83,10 @@ export default function LightweightChart({symbol,pane,strategyData,drawingTool,o
         }else preview(null);
         return;
       }
+      if(param.point.x<0||param.point.x>chart.timeScale().width()||param.point.y<0||param.point.y>chart.panes()[0].getHeight())return;
+      const drawingId=primitive.drawingAt(param.point);
+      drawingSelectRef.current?.(drawingId);
+      if(drawingId){setSelected(null);return;}
       if(!param.time)return;
       setSelected((current)=>current?.time===param.time?null:{time:param.time});
     }; chart.subscribeClick(click);chart.subscribeCrosshairMove(move);
@@ -108,8 +114,8 @@ export default function LightweightChart({symbol,pane,strategyData,drawingTool,o
     });
   },[strategyData.trendlines,strategyData.channels,candles,pane.strategy.parameters.trendline_labels]);
   useEffect(()=>{
-    drawingPrimitiveRef.current?.update({drawings:pane.drawings||[],candles,interval:intervalRef.current});
-  },[pane.drawings,candles,pane.resolution]);
+    drawingPrimitiveRef.current?.update({drawings:pane.drawings||[],candles,interval:intervalRef.current,selectedId:selectedDrawingId});
+  },[pane.drawings,candles,pane.resolution,selectedDrawingId]);
   const detail=selected?markerBundle.details.get(selected.time):null;
-  return <><div ref={containerRef} className="lightweight-chart" data-source={symbol.source} data-symbol={symbol.id} data-candle-count={candles.length} data-marker-count={markerBundle.markers.length} data-overlay-count={(strategyData.trendlines?.length||0)+(strategyData.channels?.length||0)} data-drawing-count={pane.drawings?.length||0} data-drawing-preview-points="0"/>{detail&&<button type="button" className="signal-detail" onClick={()=>setSelected(null)}><b>{detail.kind}</b> {detail.price?`$${Number(detail.price).toFixed(2)}`:''} {detail.reason||''} {detail.quantity!=null?`· ${Number(detail.quantity).toFixed(6)} shares`:''} {detail.balance!=null?`· balance $${Number(detail.balance).toFixed(2)}`:''} {detail.pnlUsd!=null?`· P&L $${Number(detail.pnlUsd).toFixed(2)}`:''} {detail.pnl!==undefined?`· ${Number(detail.pnl).toFixed(1)}%`:''}</button>}</>;
+  return <><div ref={containerRef} className="lightweight-chart" data-source={symbol.source} data-symbol={symbol.id} data-candle-count={candles.length} data-marker-count={markerBundle.markers.length} data-overlay-count={(strategyData.trendlines?.length||0)+(strategyData.channels?.length||0)} data-drawing-count={pane.drawings?.length||0} data-selected-drawing-id={selectedDrawingId||''} data-drawing-preview-points="0"/>{detail&&<button type="button" className="signal-detail" onClick={()=>setSelected(null)}><b>{detail.kind}</b> {detail.price?`$${Number(detail.price).toFixed(2)}`:''} {detail.reason||''} {detail.quantity!=null?`· ${Number(detail.quantity).toFixed(6)} shares`:''} {detail.balance!=null?`· balance $${Number(detail.balance).toFixed(2)}`:''} {detail.pnlUsd!=null?`· P&L $${Number(detail.pnlUsd).toFixed(2)}`:''} {detail.pnl!==undefined?`· ${Number(detail.pnl).toFixed(1)}%`:''}</button>}</>;
 }

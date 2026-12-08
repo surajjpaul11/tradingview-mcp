@@ -54,6 +54,26 @@ try{
     }
     return count;
   },color);
+  const selectDrawing=async(color)=>{
+    const position=await page.locator('.lightweight-chart').first().evaluate((element,color)=>{
+      const bounds=element.getBoundingClientRect();
+      for(const canvas of element.querySelectorAll('canvas')){
+        const rect=canvas.getBoundingClientRect();
+        const data=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+        for(let x=8;x<canvas.width-8;x++)for(let y=8;y<canvas.height-8;y++){
+          const i=(y*canvas.width+x)*4;
+          if(color==='line'?data[i]===245&&data[i+1]===158&&data[i+2]===11:data[i]===34&&data[i+1]===211&&data[i+2]===238)
+            return {x:rect.left-bounds.left+x*rect.width/canvas.width,y:rect.top-bounds.top+y*rect.height/canvas.height};
+        }
+      }
+      return null;
+    },color);
+    assert.ok(position,`visible ${color} drawing to select`);
+    await page.waitForTimeout(550);
+    await page.locator('.lightweight-chart').first().click({position});
+    await page.waitForFunction(()=>Boolean(document.querySelector('.lightweight-chart').dataset.selectedDrawingId));
+  };
+  assert.equal(await page.getByRole('button',{name:'Delete selected drawing'}).isDisabled(),true);
   await page.locator('.chart-widget').first().getByRole('button',{name:'Line'}).click();
   await page.waitForFunction(()=>document.querySelector('.chart-widget__body')?.dataset.drawingTool==='trendline');
   assert.match(await page.locator('.drawing-guide').innerText(),/Click the start point/);
@@ -77,6 +97,41 @@ try{
   await page.waitForFunction(()=>Number(document.querySelector('.chart-widget .lightweight-chart')?.dataset.drawingCount)===2);
   await page.waitForTimeout(100);assert.ok(await drawingPixels('channel')>100,'completed channel must remain visible');
   if(process.env.CHARTS_SCREENSHOT)await firstChartBody.screenshot({path:process.env.CHARTS_SCREENSHOT});
+  // Delete the older line, leaving the newer channel intact.
+  await selectDrawing('line');
+  assert.match(await page.locator('.drawing-selection-hint').innerText(),/Line selected/);
+  assert.equal(await page.getByRole('button',{name:'Delete selected drawing'}).isEnabled(),true);
+  const firstSymbol=page.getByRole('combobox',{name:'Symbol'}).first();
+  await firstSymbol.click();await firstSymbol.press('Backspace');
+  assert.equal(await page.locator('.lightweight-chart').getAttribute('data-drawing-count'),'2','typing must not delete drawings');
+  await firstSymbol.fill('BTC');await firstSymbol.press('Escape');
+  await page.getByRole('button',{name:'Delete selected drawing'}).click();
+  await page.waitForFunction(()=>document.querySelector('.lightweight-chart').dataset.drawingCount==='1');
+  // The chart redraw is scheduled separately from React's drawing count update.
+  for(let attempt=0;attempt<50&&await drawingPixels('line')>0;attempt++)await page.waitForTimeout(100);
+  assert.equal(await drawingPixels('line'),0);assert.ok(await drawingPixels('channel')>100);
+  assert.equal(await page.getByRole('button',{name:'Delete selected drawing'}).isDisabled(),true);
+  await page.reload({waitUntil:'networkidle'});
+  await page.waitForFunction(()=>Number(document.querySelector('.lightweight-chart')?.dataset.candleCount)>=4);
+  assert.equal(await page.locator('.lightweight-chart').getAttribute('data-drawing-count'),'1');
+  await page.waitForTimeout(100);assert.equal(await drawingPixels('line'),0);assert.ok(await drawingPixels('channel')>100,'only the channel survives reload');
+  await selectDrawing('channel');
+  assert.match(await page.locator('.drawing-selection-hint').innerText(),/Channel selected/);
+  await page.keyboard.press('Backspace');
+  await page.waitForFunction(()=>document.querySelector('.lightweight-chart').dataset.drawingCount==='0');
+  await page.waitForTimeout(100);assert.equal(await drawingPixels('channel'),0,'all channel segments are deleted together');
+  await page.reload({waitUntil:'networkidle'});
+  await page.waitForFunction(()=>Number(document.querySelector('.lightweight-chart')?.dataset.candleCount)>=4);
+  assert.equal(await page.locator('.lightweight-chart').getAttribute('data-drawing-count'),'0','channel deletion survives reload');
+  // Recreate both drawings to retain the existing undo/clear/persistence checks.
+  await page.getByRole('button',{name:'Line',exact:true}).click();
+  await firstChartBody.click({position:{x:180,y:260}});await page.waitForTimeout(550);await firstChartBody.click({position:{x:620,y:150}});
+  await page.waitForFunction(()=>document.querySelector('.lightweight-chart').dataset.drawingCount==='1');
+  await page.getByRole('button',{name:'Channel',exact:true}).click();
+  await page.waitForTimeout(550);await firstChartBody.click({position:{x:220,y:300}});
+  await page.waitForTimeout(550);await firstChartBody.click({position:{x:650,y:210}});
+  await page.waitForTimeout(550);await firstChartBody.click({position:{x:400,y:120}});
+  await page.waitForFunction(()=>document.querySelector('.lightweight-chart').dataset.drawingCount==='2');
   await page.locator('.chart-widget').first().getByRole('button',{name:'Undo last drawing'}).click();
   await page.waitForFunction(()=>Number(document.querySelector('.chart-widget .lightweight-chart')?.dataset.drawingCount)===1);
   await page.locator('.chart-widget').first().getByRole('button',{name:'Channel'}).click();
@@ -146,9 +201,25 @@ try{
   await page.reload({waitUntil:'networkidle'});await page.waitForFunction(()=>document.querySelectorAll('.chart-widget').length===2);
   await page.waitForFunction(()=>Number(document.querySelector('.chart-widget .lightweight-chart')?.dataset.drawingCount)===1);
   await page.waitForTimeout(100);assert.ok(await drawingPixels('line')>50,'saved line must render after reload');
+  await selectDrawing('line');await page.keyboard.press('Escape');
+  await page.waitForFunction(()=>document.querySelector('.lightweight-chart').dataset.selectedDrawingId==='');
+  await page.keyboard.press('Delete');
+  assert.equal(await page.locator('.lightweight-chart').first().getAttribute('data-drawing-count'),'1','Delete without selection must do nothing');
+  await selectDrawing('line');
+  await page.locator('.chart-widget').nth(1).locator('.chart-widget__body').click({position:{x:20,y:20}});
+  await page.keyboard.press('Delete');
+  assert.equal(await page.locator('.lightweight-chart').first().getAttribute('data-drawing-count'),'1','keyboard deletion must be scoped to the focused pane');
+  await selectDrawing('line');await page.keyboard.press('Delete');
+  await page.waitForFunction(()=>document.querySelector('.lightweight-chart').dataset.drawingCount==='0');
+  // Draw one final line so Clear still exercises rendered annotations.
+  await page.locator('.chart-widget').first().getByRole('button',{name:'Line',exact:true}).click();
+  await page.waitForTimeout(550);await firstChartBody.click({position:{x:100,y:260}});
+  await page.waitForFunction(()=>document.querySelector('.drawing-toolbar button[aria-pressed="true"]')?.textContent.includes('1/2'));
+  await page.waitForTimeout(550);await firstChartBody.click({position:{x:400,y:150}});
+  await page.waitForFunction(()=>document.querySelector('.lightweight-chart').dataset.drawingCount==='1');
   await page.locator('.chart-widget').first().getByRole('button',{name:'Clear',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('.lightweight-chart').dataset.drawingCount==='0');
   await page.waitForTimeout(100);assert.equal(await drawingPixels('line'),0,'clear must remove the rendered line');
   assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({passed:true,panes:2,liveCandles:4,strategyMarkers:2,overlays:1,drawingPreviews:true,drawingPersistence:true,drawingCancellation:true,drawingClear:true}));
+  console.log(JSON.stringify({passed:true,panes:2,liveCandles:4,strategyMarkers:2,overlays:1,drawingPreviews:true,drawingPersistence:true,drawingCancellation:true,drawingClear:true,drawingDeletion:true}));
 }finally{await browser.close();dashboard.child.kill('SIGTERM');}

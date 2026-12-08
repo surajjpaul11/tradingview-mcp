@@ -81,6 +81,29 @@ test('drawing primitive paints channel previews, anchors, and saved drawings wit
   primitive.detached();assert.equal(primitive.chart,null);
 });
 
+test('drawing selection follows painted segments, channel boundaries, and zoomed coordinates',()=>{
+  const primitive=new DrawingPrimitive();let zoom=1;
+  primitive.attached({chart:{timeScale:()=>({timeToCoordinate:(time)=>time*zoom})},series:{priceToCoordinate:(price)=>price*zoom},requestUpdate(){}});
+  const line=createDrawing('trendline',[{time:10,price:100},{time:110,price:100}],'line');
+  const channel=createDrawing('parallel_channel',[{time:10,price:20},{time:110,price:40},{time:60,price:60}],'channel');
+  const vertical=createDrawing('trendline',[{time:150,price:20},{time:150,price:80}],'vertical');
+  primitive.update({drawings:[line,channel,vertical]});
+  assert.equal(primitive.drawingAt({x:60,y:105}),'line');
+  assert.equal(primitive.drawingAt({x:60,y:109}),null,'tolerance is in screen pixels');
+  assert.equal(primitive.drawingAt({x:0,y:100}),null,'infinite line extensions are not selectable');
+  assert.equal(primitive.drawingAt({x:60,y:30}),'channel','baseline');
+  assert.equal(primitive.drawingAt({x:60,y:60}),'channel','parallel boundary');
+  assert.equal(primitive.drawingAt({x:60,y:45}),'channel','midline');
+  assert.equal(primitive.drawingAt({x:150,y:50}),'vertical');
+  assert.equal(primitive.drawingAt({x:120,y:200}),null);
+  zoom=2;
+  assert.equal(primitive.drawingAt({x:120,y:200}),'line','uses current chart coordinates after zoom');
+  primitive.update({drawings:[line,{...line,id:'top-line'}]});
+  assert.equal(primitive.drawingAt({x:120,y:200}),'top-line','topmost drawing wins');
+  primitive.update({drawings:[]});assert.equal(primitive.drawingAt({x:120,y:200}),null);
+  primitive.detached();assert.equal(primitive.drawingAt({x:120,y:200}),null);
+});
+
 test('merges and filters strategy dashboard symbols by data source',()=>{
   const groups=buildSymbolGroups(['AAPL','WULF','BTC-USD','WULF']);
   assert.equal(findSymbol('BTC',groups).source,'hyperliquid');

@@ -12,7 +12,7 @@
 
     <key>ProgramArguments</key>
     <array>
-        <string>/Users/spaul11/Projects/tradingview-mcp/.claude/worktrees/Claude/scripts/sync_alpaca_trades.sh</string>
+        <string>/Users/spaul11/Projects/TRADINGVIEW_worktrees/tradingview-claude-cowork/scripts/sync_alpaca_trades.sh</string>
     </array>
 
     <key>StartCalendarInterval</key>
@@ -28,8 +28,8 @@
     <false/>
 
     <key>StandardOutPath</key>
-    <string>/Users/spaul11/Projects/tradingview-mcp/.claude/worktrees/Claude/data/alpaca_sync.launchd.log</string>
+    <string>/Users/spaul11/Projects/TRADINGVIEW_worktrees/tradingview-claude-cowork/data/alpaca_sync.launchd.log</string>
     <key>StandardErrorPath</key>
-    <string>/Users/spaul11/Projects/tradingview-mcp/.claude/worktrees/Claude/data/alpaca_sync.launchd.log</string>
+    <string>/Users/spaul11/Projects/TRADINGVIEW_worktrees/tradingview-claude-cowork/data/alpaca_sync.launchd.log</string>
 </dict>
 </plist>

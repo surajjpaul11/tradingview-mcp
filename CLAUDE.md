@@ -51,7 +51,7 @@ tail -5 data/auto_push.log
 
 Cowork's shell reaches this repo through a mounted folder where files **cannot be deleted**, and it runs git 2.34. Rules:
 
-- Work happens in the `Claude` worktree (`.claude/worktrees/Claude`, branch `claude`). Keep working on `claude` until Suraj says to merge.
+- Work happens in the `claude` worktree (`~/Projects/TRADINGVIEW_worktrees/tradingview-claude-cowork`, branch `claude`). Keep working on `claude` until Suraj says to merge.
 - Read-only git commands always use `git --no-optional-locks ...` (plain `git status` leaves a stale `index.lock`).
 - **Suraj's rule: every change must end up pushed.** Claude commits after each change and states plainly that the push is pending. Claude CANNOT push from Cowork (remote is SSH; the sandbox has no keys, and a credential would have to live inside the repo). Pushing happens on the Mac: `scripts/auto_push_claude.sh` runs every 15 minutes via `scripts/com.suraj.tradingview-autopush.plist` and pushes `claude` when it is ahead, clean, and not mid-merge; otherwise Suraj runs `git push origin claude`. Commit with per-command identity: `git -c user.name="Suraj Paul" -c user.email="suraj.j.paul@gmail.com" commit ...`.
 - After any git write, move leftover `*.lock` / `tmp_obj_*` files with `mv -n` into `.git/_to_delete/`. Suraj deletes that folder periodically. Never ask for delete permission for this.

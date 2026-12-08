@@ -74,7 +74,7 @@ try{
     await page.waitForFunction(()=>Boolean(document.querySelector('.lightweight-chart').dataset.selectedDrawingId));
   };
   assert.equal(await page.getByRole('button',{name:'Delete selected drawing'}).isDisabled(),true);
-  await page.locator('.chart-widget').first().getByRole('button',{name:'Line'}).click();
+  await page.locator('.chart-widget').first().getByRole('button',{name:'Line',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('.chart-widget__body')?.dataset.drawingTool==='trendline');
   assert.match(await page.locator('.drawing-guide').innerText(),/Click the start point/);
   await firstChartBody.click({position:{x:180,y:260}});await page.waitForFunction(()=>document.querySelector('.drawing-toolbar button[aria-pressed="true"]')?.textContent.includes('1/2'));
@@ -143,7 +143,7 @@ try{
   await page.keyboard.press('Escape');
   await page.waitForFunction(()=>document.querySelector('.chart-widget__body').dataset.drawingTool==='cursor'&&document.querySelector('.lightweight-chart').dataset.drawingPreviewPoints==='0');
   assert.equal(await page.locator('.drawing-guide').count(),0);
-  await page.locator('.chart-widget').first().getByRole('button',{name:'Line'}).click();
+  await page.locator('.chart-widget').first().getByRole('button',{name:'Line',exact:true}).click();
   await page.getByRole('button',{name:'Cancel (Esc)'}).click();
   await page.waitForFunction(()=>document.querySelector('.chart-widget__body').dataset.drawingTool==='cursor');
   await page.locator('.pane-selector select').selectOption('2');await page.waitForFunction(()=>document.querySelectorAll('.chart-widget').length===2);
@@ -197,7 +197,7 @@ try{
   assert.equal(await peakFull.isChecked(),false);
   assert.ok(await page.getByText('Saved window: 2025-09-26 → 2026-09-25').isVisible());
   await page.locator('.chart-widget').nth(1).locator('.chart-widget__body').click({position:{x:20,y:20}});
-  assert.equal(await page.locator('.chart-widget').first().locator('.strategy-toggle').evaluate((element)=>element.classList.contains('enabled')),false);
+  assert.equal(await page.locator('.chart-widget').first().getByRole('button',{name:'Strategy',exact:true}).evaluate((element)=>element.classList.contains('enabled')),false);
   await page.reload({waitUntil:'networkidle'});await page.waitForFunction(()=>document.querySelectorAll('.chart-widget').length===2);
   await page.waitForFunction(()=>Number(document.querySelector('.chart-widget .lightweight-chart')?.dataset.drawingCount)===1);
   await page.waitForTimeout(100);assert.ok(await drawingPixels('line')>50,'saved line must render after reload');

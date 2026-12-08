@@ -8,9 +8,16 @@ import { FairValueGapPrimitive } from '../primitives/FairValueGapPrimitive.js';
 import { VolumeProfilePrimitive } from '../primitives/VolumeProfilePrimitive.js';
 import { DrawingPrimitive } from '../primitives/DrawingPrimitive.js';
 import { findResolution } from '../timeframes.js';
+import { distanceToSegment, feedbackDrawings, observedLine, pickFeedbackAnchor } from '../trendlineFeedback.js';
 
 const unix=(value)=>{const time=Date.parse(value||'');return Number.isFinite(time)?Math.floor(time/1000):null;};
-const nearest=(time,candles)=>candles.reduce((best,item)=>Math.abs(item.time-time)<Math.abs(best-time)?item.time:best,candles[0]?.time??time);
+function nearest(time,candles) {
+  if(!candles.length)return time;
+  let lo=0,hi=candles.length-1;
+  while(lo<hi){const mid=(lo+hi)>>1;if(candles[mid].time<time)lo=mid+1;else hi=mid;}
+  const right=candles[lo].time, left=candles[Math.max(0,lo-1)].time;
+  return Math.abs(time-left)<=Math.abs(time-right)?left:right;
+}
 function markerData(trades,candles){
   const details=new Map(); const markers=[];
   trades.forEach((trade)=>{
@@ -27,9 +34,16 @@ function linePoints(line,candles){
   const start=Number(line.start_time)||unix(line.start_date); const end=Number(line.end_time)||unix(line.end_date);
   return start&&end?[{time:nearest(start,candles),value:Number(line.start_price)},{time:nearest(end,candles),value:Number(line.end_price)}]:[];
 }
-export default function LightweightChart({symbol,pane,strategyData,drawingTool,selectedDrawingId,onDrawingSelect,onDrawingProgress,onDrawingComplete,onDrawingCancel,onStatusChange}){
+function exactLine(raw,actual){
+  const line=observedLine(raw);
+  return line?.role===actual.role&&line.anchors.every((p,i)=>p.time===actual.anchors[i].time&&p.price===actual.anchors[i].price)
+    &&line.end?.time===actual.end?.time&&line.activationTime===actual.activationTime;
+}
+export default function LightweightChart({symbol,pane,strategyData,drawingTool,selectedDrawingId,onDrawingSelect,onDrawingProgress,onDrawingComplete,onDrawingCancel,onStatusChange,feedbackItem,feedbackSelection,feedbackSnap,onFeedbackComplete,onChartCandles,registerChartAPI,imported,feedbackCandidates,onFeedbackSelect}){
   const containerRef=useRef(null); const chartRef=useRef(null); const seriesRef=useRef(null); const markerRef=useRef(null); const overlayRef=useRef([]); const drawingPrimitiveRef=useRef(null);
   const drawingToolRef=useRef(drawingTool); const drawingStateRef=useRef({tool:drawingTool,points:[]}); const drawingCompleteRef=useRef(onDrawingComplete); const drawingProgressRef=useRef(onDrawingProgress);
+  const feedbackRef=useRef(null);
+  useLayoutEffect(()=>{feedbackRef.current={snap:feedbackSnap,complete:onFeedbackComplete,candidates:feedbackCandidates,select:onFeedbackSelect};},[feedbackSnap,onFeedbackComplete,feedbackCandidates,onFeedbackSelect]);
   const drawingSelectRef=useRef(onDrawingSelect);
   useLayoutEffect(()=>{drawingSelectRef.current=onDrawingSelect;},[onDrawingSelect]);
   const intervalRef=useRef(findResolution(pane.resolution).seconds);
@@ -48,21 +62,30 @@ export default function LightweightChart({symbol,pane,strategyData,drawingTool,s
     window.addEventListener('keydown',cancel);
     return()=>{window.removeEventListener('keydown',cancel);chartRef.current?.applyOptions({handleScroll:true,handleScale:true});};
   },[drawingTool,onDrawingCancel]);
-  const onCandles=useCallback((value)=>{candlesRef.current=[...value];setCandles([...value]);},[]);
+  const onCandles=useCallback((value)=>{candlesRef.current=[...value];setCandles([...value]);onChartCandles?.(value);},[onChartCandles]);
   useEffect(()=>{
     const chart=createChart(containerRef.current,CHART_OPTIONS); const series=chart.addSeries(CandlestickSeries,CANDLESTICK_OPTIONS);
     chartRef.current=chart;seriesRef.current=series;markerRef.current=createSeriesMarkers(series,[]);
+    registerChartAPI?.({
+      visibleWindow:()=>chart.timeScale().getVisibleRange(),
+      screenshot:()=>new Promise((resolve,reject)=>{
+        try{chart.takeScreenshot(true,false).toBlob(resolve,'image/png');}catch(error){reject(error);}
+      }),
+    });
     const primitive=new DrawingPrimitive();series.attachPrimitive(primitive);drawingPrimitiveRef.current=primitive;
     const pointAt=(param)=>{
       if(!param.point||param.point.x<0||param.point.y<0||param.point.x>chart.timeScale().width()||param.point.y>chart.panes()[0].getHeight())return null;
-      return drawingPoint(chart.timeScale().coordinateToLogical(param.point.x),series.coordinateToPrice(param.point.y),candlesRef.current,intervalRef.current);
+      const logical=chart.timeScale().coordinateToLogical(param.point.x), price=series.coordinateToPrice(param.point.y);
+      return drawingToolRef.current==='feedback'
+        ?pickFeedbackAnchor(logical,price,candlesRef.current,feedbackRef.current.snap)
+        :drawingPoint(logical,price,candlesRef.current,intervalRef.current);
     };
     const preview=(point)=>{
       const {tool,points}=drawingStateRef.current;
       let draft=null;
       if(tool!=='cursor'&&points.length){
         const next=point?[...points,point]:points;
-        draft={type:tool==='parallel_channel'&&next.length===3?'parallel_channel':'trendline',points:next};
+        draft={type:tool==='parallel_channel'&&next.length===3?'parallel_channel':'trendline',points:next,variant:tool==='feedback'?'feedback-expected':null};
       }
       primitive.update({draft});containerRef.current.dataset.drawingPreviewPoints=String(draft?.points.length||0);
     };
@@ -74,25 +97,44 @@ export default function LightweightChart({symbol,pane,strategyData,drawingTool,s
         const point=pointAt(param);if(!point)return;
         const state=drawingStateRef.current.tool===tool?drawingStateRef.current:{tool,points:[]};
         // Keep the first anchor if the next click cannot define a baseline.
-        if(state.points.length===1&&point.time===state.points[0].time&&(tool==='parallel_channel'||point.price===state.points[0].price))return;
-        const points=[...state.points,point]; const required=DRAWING_TOOLS[tool]?.points||0;
+        if(state.points.length===1&&point.time===state.points[0].time&&(tool==='parallel_channel'||tool==='feedback'||point.price===state.points[0].price))return;
+        const points=[...state.points,point]; const required=tool==='feedback'?2:DRAWING_TOOLS[tool]?.points||0;
         drawingStateRef.current={tool,points};drawingProgressRef.current?.(points.length);
         if(required&&points.length===required){
           const id=globalThis.crypto?.randomUUID?.()||`${tool}-${Date.now()}`;const drawing=createDrawing(tool,points,id);
-          drawingStateRef.current={tool,points:[]};primitive.update({draft:null});if(containerRef.current)containerRef.current.dataset.drawingPreviewPoints='0';drawingProgressRef.current?.(0);if(drawing)drawingCompleteRef.current?.(drawing);
+          drawingStateRef.current={tool,points:[]};primitive.update({draft:null});if(containerRef.current)containerRef.current.dataset.drawingPreviewPoints='0';drawingProgressRef.current?.(0);if(tool==='feedback')feedbackRef.current.complete?.(points);else if(drawing)drawingCompleteRef.current?.(drawing);
         }else preview(null);
         return;
       }
-      if(param.point.x<0||param.point.x>chart.timeScale().width()||param.point.y<0||param.point.y>chart.panes()[0].getHeight())return;
-      const drawingId=primitive.drawingAt(param.point);
-      drawingSelectRef.current?.(drawingId);
-      if(drawingId){setSelected(null);return;}
+      const {candidates,select}=feedbackRef.current||{};
+      if(candidates?.length && select){
+        let selectedKey=null, distance=9;
+        for(const {key,overlay} of candidates){
+          const coords=linePoints(overlay,candlesRef.current).map(({time,value})=>({
+            x:chart.timeScale().timeToCoordinate(time),y:series.priceToCoordinate(value),
+          }));
+          for(let i=1;i<coords.length;i++){
+            const a=coords[i-1], b=coords[i];
+            if([a.x,a.y,b.x,b.y].some((v)=>v===null))continue;
+            const d=distanceToSegment(param.point,a,b);
+            if(d<distance){distance=d;selectedKey=key;}
+          }
+        }
+        if(selectedKey!==null){select(selectedKey);return;}
+      }
+      const selectDrawing=drawingSelectRef.current;
+      if(selectDrawing){
+        if(param.point.x<0||param.point.x>chart.timeScale().width()||param.point.y<0||param.point.y>chart.panes()[0].getHeight())return;
+        const drawingId=primitive.drawingAt(param.point);
+        selectDrawing(drawingId);
+        if(drawingId){setSelected(null);return;}
+      }
       if(!param.time)return;
       setSelected((current)=>current?.time===param.time?null:{time:param.time});
     }; chart.subscribeClick(click);chart.subscribeCrosshairMove(move);
-    return()=>{chart.unsubscribeClick(click);chart.unsubscribeCrosshairMove(move);series.detachPrimitive(primitive);drawingPrimitiveRef.current=null;chart.remove();chartRef.current=null;seriesRef.current=null;markerRef.current=null;};
-  },[]);
-  useCandleFeed({chartRef,seriesRef},{symbol,resolutionId:pane.resolution,rangeId:pane.range,tradingWindow:pane.tradingWindow||'regular market',backtestWindow:pane.backtestWindow},onStatusChange,onCandles);
+    return()=>{chart.unsubscribeClick(click);chart.unsubscribeCrosshairMove(move);series.detachPrimitive(primitive);drawingPrimitiveRef.current=null;registerChartAPI?.(null);chart.remove();chartRef.current=null;seriesRef.current=null;markerRef.current=null;};
+  },[registerChartAPI]);
+  useCandleFeed({chartRef,seriesRef},{symbol,resolutionId:pane.resolution,rangeId:pane.range,tradingWindow:pane.tradingWindow||'regular market',backtestWindow:pane.backtestWindow,imported},onStatusChange,onCandles);
   useSeriesPrimitive(seriesRef,pane.indicators.fvg,FairValueGapPrimitive);
   useSeriesPrimitive(seriesRef,pane.indicators.volumeProfile,VolumeProfilePrimitive);
   const markerBundle=useMemo(()=>markerData(strategyData.trades||[],candles),[strategyData.trades,candles]);
@@ -100,7 +142,9 @@ export default function LightweightChart({symbol,pane,strategyData,drawingTool,s
   useEffect(()=>{
     const chart=chartRef.current;if(!chart)return;overlayRef.current.forEach((series)=>{try{chart.removeSeries(series);}catch{}});overlayRef.current=[];
     const overlays=[...(strategyData.trendlines||[]),...(strategyData.channels||[])];
+    const actual=feedbackItem?.actual??feedbackSelection;
     overlays.forEach((overlay)=>{
+      if(actual && exactLine(overlay,actual))return;
       const points=linePoints(overlay,candles); if(points.length<2)return;
       const showLabel=Boolean(pane.strategy.parameters.trendline_labels&&overlay.status==='active');
       const color=overlay.status==='superseded'?(overlay.type==='support'?'rgba(59,130,246,.3)':'rgba(16,185,129,.3)'):(overlay.color||(overlay.type==='support'?'#3b82f6':'#10b981'));
@@ -112,10 +156,11 @@ export default function LightweightChart({symbol,pane,strategyData,drawingTool,s
         series.setData(segment.points);overlayRef.current.push(series);
       });
     });
-  },[strategyData.trendlines,strategyData.channels,candles,pane.strategy.parameters.trendline_labels]);
+  },[strategyData.trendlines,strategyData.channels,candles,pane.strategy.parameters.trendline_labels,feedbackItem?.actual,feedbackSelection]);
+  const feedbackOverlay=useMemo(()=>feedbackDrawings(feedbackItem,candles,feedbackSelection),[feedbackItem,candles,feedbackSelection]);
   useEffect(()=>{
-    drawingPrimitiveRef.current?.update({drawings:pane.drawings||[],candles,interval:intervalRef.current,selectedId:selectedDrawingId});
-  },[pane.drawings,candles,pane.resolution,selectedDrawingId]);
+    drawingPrimitiveRef.current?.update({drawings:[...(imported?[]:pane.drawings||[]),...feedbackOverlay],candles,interval:intervalRef.current,selectedId:selectedDrawingId});
+  },[pane.drawings,candles,pane.resolution,feedbackOverlay,imported,selectedDrawingId]);
   const detail=selected?markerBundle.details.get(selected.time):null;
-  return <><div ref={containerRef} className="lightweight-chart" data-source={symbol.source} data-symbol={symbol.id} data-candle-count={candles.length} data-marker-count={markerBundle.markers.length} data-overlay-count={(strategyData.trendlines?.length||0)+(strategyData.channels?.length||0)} data-drawing-count={pane.drawings?.length||0} data-selected-drawing-id={selectedDrawingId||''} data-drawing-preview-points="0"/>{detail&&<button type="button" className="signal-detail" onClick={()=>setSelected(null)}><b>{detail.kind}</b> {detail.price?`$${Number(detail.price).toFixed(2)}`:''} {detail.reason||''} {detail.quantity!=null?`· ${Number(detail.quantity).toFixed(6)} shares`:''} {detail.balance!=null?`· balance $${Number(detail.balance).toFixed(2)}`:''} {detail.pnlUsd!=null?`· P&L $${Number(detail.pnlUsd).toFixed(2)}`:''} {detail.pnl!==undefined?`· ${Number(detail.pnl).toFixed(1)}%`:''}</button>}</>;
+  return <><div ref={containerRef} className="lightweight-chart" data-source={symbol.source} data-symbol={symbol.id} data-candle-count={candles.length} data-marker-count={markerBundle.markers.length} data-overlay-count={(strategyData.trendlines?.length||0)+(strategyData.channels?.length||0)} data-drawing-count={pane.drawings?.length||0} data-selected-drawing-id={selectedDrawingId||''} data-drawing-preview-points="0" data-feedback-overlay-count={feedbackOverlay.length}/>{detail&&<button type="button" className="signal-detail" onClick={()=>setSelected(null)}><b>{detail.kind}</b> {detail.price?`$${Number(detail.price).toFixed(2)}`:''} {detail.reason||''} {detail.quantity!=null?`· ${Number(detail.quantity).toFixed(6)} shares`:''} {detail.balance!=null?`· balance $${Number(detail.balance).toFixed(2)}`:''} {detail.pnlUsd!=null?`· P&L $${Number(detail.pnlUsd).toFixed(2)}`:''} {detail.pnl!==undefined?`· ${Number(detail.pnl).toFixed(1)}%`:''}</button>}</>;
 }

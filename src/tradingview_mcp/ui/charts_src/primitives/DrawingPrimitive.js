@@ -53,6 +53,8 @@ export class DrawingPrimitive {
     if (!this.series || !point) return null;
     // The last drawing is painted on top, so it gets first chance at a hit.
     for (const drawing of [...this.drawings].reverse()) {
+      // Line-feedback overlays are never selectable, so they can't be deleted.
+      if (drawing.variant?.startsWith('feedback-')) continue;
       const near = (first, second = first) => {
         if (!first || !second) return false;
         const dx = second.x - first.x;
@@ -77,29 +79,33 @@ export class DrawingPrimitive {
       context.save();
       for (const drawing of [...this.drawings, ...(this.draft ? [this.draft] : [])]) {
         const draft = drawing === this.draft;
+        const actual=drawing.variant==='feedback-actual', expected=drawing.variant==='feedback-expected';
+        const color=actual?'#9ca3af':expected?'#60a5fa':null;
         const selected = !draft && drawing.id === this.selectedId;
-        for (const segment of drawingSegments(drawing)) {
+        const segments=drawing.renderPoints?[{role:'line',points:drawing.renderPoints}]:drawingSegments(drawing);
+        for (const segment of segments) {
           const [first, second] = segment.points.map((point) => this.coordinate(point));
           if (!first || !second) continue;
-          context.strokeStyle = segment.role === 'line' ? '#f59e0b' : '#22d3ee';
+          context.strokeStyle = color || (segment.role === 'line' ? '#f59e0b' : '#22d3ee');
           context.lineWidth = selected ? 4 : 2;
-          context.setLineDash(draft || segment.role === 'midline' ? [6, 4] : []);
+          context.setLineDash(draft || actual || segment.role === 'midline' ? [6, 4] : []);
           context.beginPath();
           context.moveTo(first.x, first.y);
           context.lineTo(second.x, second.y);
           context.stroke();
         }
         context.setLineDash([]);
-        for (const point of drawing.points) {
+        for (const [i,point] of drawing.points.entries()) {
           const coordinate = this.coordinate(point);
           if (!coordinate) continue;
           context.beginPath();
           context.arc(coordinate.x, coordinate.y, selected ? 6 : 4, 0, Math.PI * 2);
-          context.fillStyle = drawing.type === 'trendline' ? '#f59e0b' : '#22d3ee';
+          context.fillStyle = color || (drawing.type === 'trendline' ? '#f59e0b' : '#22d3ee');
           context.fill();
           context.strokeStyle = '#fff';
           context.lineWidth = selected ? 2 : 1;
           context.stroke();
+          if(expected){context.font='bold 12px sans-serif';context.fillStyle='#bfdbfe';context.fillText?.(i===0?'A':'B',coordinate.x+7,coordinate.y-7);}
         }
       }
       context.restore();

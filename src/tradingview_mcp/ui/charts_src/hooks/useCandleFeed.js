@@ -4,13 +4,14 @@ import { historyRequestKey, snapshotApplies } from '../feeds/history.js';
 import { toSeriesBar } from '../seriesBars.js';
 import { DAY, findRange, findResolution } from '../timeframes.js';
 
-export function useCandleFeed({chartRef,seriesRef},{symbol,resolutionId,rangeId,tradingWindow,backtestWindow},onStatusChange,onCandlesChange){
+export function useCandleFeed({chartRef,seriesRef},{symbol,resolutionId,rangeId,tradingWindow,backtestWindow,imported},onStatusChange,onCandlesChange){
   useEffect(()=>{
     const chart=chartRef.current; const series=seriesRef.current;
     const resolution=findResolution(resolutionId); const range=findRange(rangeId);
     let candles=[]; let lastTime=null;
     const historyKey=historyRequestKey(symbol,resolutionId,rangeId,tradingWindow,backtestWindow);
     series.setData([]); chart.applyOptions({timeScale:{timeVisible:resolution.seconds<DAY}}); onStatusChange({state:'loading',historyKey});
+    onCandlesChange?.([]);
     const publish=()=>onCandlesChange?.(candles);
     const onHistory=(history)=>{
       const byTime=new Map(history.map((candle)=>[candle.time,candle])); candles=[...byTime.values()].sort((a,b)=>a.time-b.time);
@@ -25,6 +26,13 @@ export function useCandleFeed({chartRef,seriesRef},{symbol,resolutionId,rangeId,
       lastTime=candle.time; publish();
     };
     const onError=(error)=>{console.error(error);onStatusChange({state:'error',message:error.message,historyKey});};
+    if(imported?.candles){
+      const history=[...imported.candles]; history.dataStatus={source:'feedback case',complete:true};
+      onHistory(history);
+      const visible=imported.chart.visibleWindow;
+      if(visible&&visible.from<visible.to)chart.timeScale().setVisibleRange(visible);
+      return;
+    }
     return subscribeCandles(symbol,{resolution,range:{...range,tradingWindow,backtestWindow:backtestWindow?{...backtestWindow,snapshot_id:snapshotApplies(symbol,resolutionId,tradingWindow,backtestWindow)?backtestWindow.snapshot_id:undefined}:null}},{onHistory,onCandle,onError});
-  },[chartRef,seriesRef,symbol,resolutionId,rangeId,tradingWindow,backtestWindow,onStatusChange,onCandlesChange]);
+  },[chartRef,seriesRef,symbol,resolutionId,rangeId,tradingWindow,backtestWindow,imported,onStatusChange,onCandlesChange]);
 }

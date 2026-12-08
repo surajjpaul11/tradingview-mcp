@@ -55,7 +55,15 @@ def history_endpoint(fn):
                 if context.get('failure'):
                     raise context['failure']
                 if isinstance(result, dict) and context.get('status'):
-                    result['data_status'] = context['status']
+                    series = context.get('series')
+                    result['data_status'] = dict(context['status'])
+                    if series and fn.__name__ == 'api_chart_candles':
+                        result['data_status']['price_basis'] = series.price_basis
+                        result['data_status']['exchange_timezone'] = (
+                            next((candle.get('exchange_timezone') for candle in result['candles']
+                                  if candle.get('exchange_timezone')), None)
+                            or (series.exchange_timezone if series.exchange_timezone != 'provider' else None)
+                        )
                 return result
             except Exception:
                 if context.get('failure'):
@@ -1139,7 +1147,8 @@ async def api_trendlines(symbol: str, source: str = "yahoo", strategy: str = "en
             from sloped_lines_strategy import run_sloped_lines_with_trendlines
             p = _resolve_sloped_params(clean_sym, full_candle, use_wick, confirm_candles, pivot_lookback, inverse_color_trigger, line_angle, stop_loss_mode, min_anchor_bars, anchor_source, validation_boundary, trendline_tolerance, gap_up, gap_down, staggered_lines, reentry_mode, reentry_rsi, reentry_ema, reentry_price_breakout, reentry_volume, line_breakout_buy, entry_barrier_sell, compounding, initial_capital, peak_reclaim_full_candle, adaptive_tightening, adaptive_pivot_bars, adaptive_min_improvement_atr)
             result = run_sloped_lines_with_trendlines(candles, **p)
-            return {"trendlines": result.get("trendlines", []), "timeframe": actual_tf, "period": actual_period}
+            return {"trendlines": result.get("trendlines", []), "timeframe": actual_tf, "period": actual_period,
+                    "feedback_meta": {"engine_revision": _engine_revision(), "parameters": p}}
 
         else:
             strategy_dir = base_dir / "strategies" / "enhanced_lines"

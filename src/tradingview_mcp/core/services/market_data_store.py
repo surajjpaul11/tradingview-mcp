@@ -93,13 +93,23 @@ CREATE TABLE IF NOT EXISTS saved_best_runs (
  snapshot_id TEXT NOT NULL REFERENCES candle_snapshots(id), parameters TEXT NOT NULL,
  costs TEXT NOT NULL, engine_revision TEXT NOT NULL, expected TEXT NOT NULL,
  observed TEXT NOT NULL, verification TEXT NOT NULL, created_at REAL NOT NULL);
-PRAGMA user_version=1;
 '''
+
+SCHEMA_VERSION = 1
+BUSY_TIMEOUT_SECONDS = 30
+BACKUPS_KEPT = 7
+BACKUP_INTERVAL_SECONDS = 86400
+# Older generations stay readable this long after they were replaced, so a
+# data_revision handed to the UI keeps working for follow-up requests.
+GENERATIONS_KEPT = 3
+GENERATION_GRACE_SECONDS = 3600
+
 
 
 def database_path():
+    # One database shared by every checkout/worktree, outside the repository.
     return Path(os.environ.get('MARKET_DATA_DB_PATH') or
-                Path(__file__).resolve().parents[4] / 'data' / 'market_data.sqlite3')
+                Path.home() / '.tradingview-mcp' / 'market_data.sqlite3').expanduser()
 
 
 def request_bounds(period, start_date=None, end_date=None, now=None):
@@ -162,7 +172,7 @@ def fingerprint(record):
 
 
 class MarketDataStore:
-    def __init__(self, path=None, clock=time.time):
+    def __init__(self, path=None, clock=time.time, *, backups=False):
         self.path = Path(path or database_path())
         self.clock = clock
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -170,15 +180,47 @@ class MarketDataStore:
         self._jobs = set()
         self._jobs_lock = threading.Lock()
         with self.connection() as db:
+            version = db.execute('PRAGMA user_version').fetchone()[0]
+            if version > SCHEMA_VERSION:
+                raise RuntimeError(f'{self.path} was written by a newer schema (version {version}); '
+                                   f'this code supports version {SCHEMA_VERSION}. Update this checkout.')
             db.execute('PRAGMA journal_mode=WAL')
             db.executescript(_SCHEMA)
+            if version < SCHEMA_VERSION:
+                db.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
+        if backups:
+            self._workers.submit(self.backup_if_due)
+
+    def backup_if_due(self, keep=BACKUPS_KEPT, interval=BACKUP_INTERVAL_SECONDS):
+        """Online-safe daily copy (SQLite backup API) in <db dir>/backups, keeping the newest `keep`."""
+        folder = self.path.parent / 'backups'
+        folder.mkdir(parents=True, exist_ok=True)
+        pattern = self.path.stem + '-*.sqlite3'
+        existing = sorted(folder.glob(pattern))
+        created = None
+        if not existing or self.clock() - existing[-1].stat().st_mtime >= interval:
+            stamp = datetime.fromtimestamp(self.clock(), timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+            created = folder / f'{self.path.stem}-{stamp}.sqlite3'
+            partial = created.with_suffix('.partial')
+            source = sqlite3.connect(self.path, timeout=BUSY_TIMEOUT_SECONDS)
+            target = sqlite3.connect(partial)
+            try:
+                source.backup(target)
+            finally:
+                target.close()
+                source.close()
+            os.replace(partial, created)
+            existing = sorted(folder.glob(pattern))
+        for old in existing[:-keep]:
+            old.unlink(missing_ok=True)
+        return created
 
     @contextmanager
     def connection(self):
-        db = sqlite3.connect(self.path, timeout=5)
+        db = sqlite3.connect(self.path, timeout=BUSY_TIMEOUT_SECONDS)
         db.row_factory = sqlite3.Row
         db.execute('PRAGMA foreign_keys=ON')
-        db.execute('PRAGMA busy_timeout=5000')
+        db.execute(f'PRAGMA busy_timeout={BUSY_TIMEOUT_SECONDS * 1000}')
         try:
             with db:
                 yield db
@@ -398,12 +440,27 @@ class MarketDataStore:
                 if len(zones) == 1:
                     db.execute('UPDATE candle_series SET exchange_timezone=? WHERE id=?', (zones.pop(), info['id']))
                 db.execute('UPDATE candle_series SET active_generation=?,audited_at=CASE WHEN ? THEN ? ELSE audited_at END WHERE id=?', (new_generation, audit, now, info['id']))
+                self._prune(db, info['id'], new_generation, now)
             self._release(keys, owner)
         except Exception as exc:
             self._release(keys, owner, exc)
             if isinstance(exc, MarketDataUnavailable):
                 raise
             raise MarketDataUnavailable(str(exc), getattr(exc, 'retry_after', 60)) from exc
+
+    @staticmethod
+    def _prune(db, series_id, active, now):
+        """Delete superseded generations: keep the newest GENERATIONS_KEPT and any
+        generation replaced less than GENERATION_GRACE_SECONDS ago."""
+        # A generation's publish time is the newest coverage check written into it.
+        published = dict(db.execute('SELECT generation,MAX(checked_at) FROM fetch_coverage WHERE series_id=? GROUP BY generation', (series_id,)).fetchall())
+        old = [g for g, in db.execute('SELECT DISTINCT generation FROM candles WHERE series_id=? AND generation<=?', (series_id, active - GENERATIONS_KEPT)).fetchall()]
+        old += [g for g in published if g <= active - GENERATIONS_KEPT and g not in old]
+        for generation in old:
+            replaced_at = min((t for g, t in published.items() if g > generation), default=now)
+            if now - replaced_at >= GENERATION_GRACE_SECONDS:
+                db.execute('DELETE FROM candles WHERE series_id=? AND generation=?', (series_id, generation))
+                db.execute('DELETE FROM fetch_coverage WHERE series_id=? AND generation=?', (series_id, generation))
 
     @staticmethod
     def _is_final(series, row, now):
@@ -487,5 +544,5 @@ def get_market_store():
     path = str(database_path().resolve())
     with _stores_lock:
         if path not in _stores:
-            _stores[path] = MarketDataStore(path)
+            _stores[path] = MarketDataStore(path, backups=True)
         return _stores[path]

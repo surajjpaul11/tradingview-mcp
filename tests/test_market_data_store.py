@@ -212,6 +212,73 @@ class StoreTests(unittest.TestCase):
         self.assertTrue(self.history().status['complete'])
 
 
+class SharedDatabaseTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.path = Path(self.directory.name) / 'market.sqlite3'
+        self.now = 1_800_000_000
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def test_default_path_is_shared_outside_repo_and_env_overrides(self):
+        from tradingview_mcp.core.services import market_data_store as m
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('MARKET_DATA_DB_PATH', None)
+            self.assertEqual(m.database_path(), Path.home() / '.tradingview-mcp' / 'market_data.sqlite3')
+        with patch.dict(os.environ, {'MARKET_DATA_DB_PATH': str(self.path)}):
+            self.assertEqual(m.database_path(), self.path)
+
+    def test_newer_schema_is_refused_and_version_is_not_downgraded(self):
+        import sqlite3
+        MarketDataStore(self.path).close()
+        with sqlite3.connect(self.path) as db:
+            db.execute('PRAGMA user_version=2')
+        with self.assertRaises(RuntimeError):
+            MarketDataStore(self.path)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 2)
+
+    def test_daily_backup_runs_once_per_day_and_keeps_seven(self):
+        store = MarketDataStore(self.path, clock=lambda: self.now)
+        try:
+            folder = self.path.parent / 'backups'
+            for day in range(10):
+                self.now = 1_800_000_000 + day * 86400
+                created = store.backup_if_due()
+                self.assertIsNotNone(created)
+                os.utime(created, (self.now, self.now))
+                self.assertIsNone(store.backup_if_due())  # same day: skipped
+            self.assertEqual(len(list(folder.glob('market-*.sqlite3'))), 7)
+        finally:
+            store.close()
+
+    def test_superseded_generations_are_pruned_after_grace_period(self):
+        import sqlite3
+        store = MarketDataStore(self.path, clock=lambda: self.now)
+        series = Series('hyperliquid', 'BTC', '1h', '24/7', 'raw')
+        start, end = self.now - 86400, self.now
+        try:
+            first = store.history(series, start, end, lambda a, b: [bar(a + 3600)])
+            for _ in range(5):
+                self.now += 120
+                store._refresh(series, start, end, lambda a, b: [bar(a + 3600)])
+            with sqlite3.connect(self.path) as db:
+                self.assertEqual(db.execute('SELECT COUNT(DISTINCT generation) FROM candles').fetchone()[0], 6)
+            # Within the grace period an old revision stays readable.
+            self.assertEqual(store.history(series, start, end, None, revision=first.status['data_revision']).candles, first.candles)
+            self.now += 3600
+            store._refresh(series, start, end, lambda a, b: [bar(a + 3600)])
+            with sqlite3.connect(self.path) as db:
+                generations = [g for g, in db.execute('SELECT DISTINCT generation FROM candles ORDER BY 1')]
+                coverage = [g for g, in db.execute('SELECT DISTINCT generation FROM fetch_coverage ORDER BY 1')]
+            self.assertEqual(generations, [5, 6, 7])
+            self.assertEqual(coverage, [5, 6, 7])
+            self.assertEqual(store.history(series, start, end, None).candles, first.candles)
+        finally:
+            store.close()
+
+
 class EndpointTests(unittest.TestCase):
     def test_slow_provider_does_not_block_page_and_reports_errors(self):
         from tradingview_mcp.ui import server

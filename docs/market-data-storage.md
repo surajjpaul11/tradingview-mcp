@@ -12,12 +12,22 @@ Standalone strategy scripts with their own download functions are unchanged.
 
 ## Location and schema
 
-The default is `data/market_data.sqlite3` relative to the checkout. Set
-`MARKET_DATA_DB_PATH` to an absolute path to share a database across UI/MCP
-processes or worktrees. Keep SQLite on a local filesystem: WAL is not intended
-for network filesystems. Docker Compose mounts a named volume at `/app/market-data`,
-separate from `trades.db`. Back up the database using SQLite's backup API or the
-SQLite CLI `.backup`; copying only the main file while WAL is active is unsafe.
+The default is `~/.tradingview-mcp/market_data.sqlite3`: one database shared by
+every checkout and worktree, outside the repository and git. Set
+`MARKET_DATA_DB_PATH` to an absolute path to use another file. Keep SQLite on a
+local filesystem: WAL is not intended for network filesystems. Docker Compose
+mounts a named volume at `/app/market-data`, separate from `trades.db`.
+
+Several UI/MCP processes may use the file at once (WAL, 30 second busy timeout,
+cross-process refresh leases). A process refuses to open a database written by a
+newer schema version (`PRAGMA user_version`) instead of modifying it; update that
+checkout. Older checkouts that predate the shared default still use their own
+`data/market_data.sqlite3` unless `MARKET_DATA_DB_PATH` is set.
+
+Backups: when the application opens the database and the newest backup is more
+than a day old, it writes a copy with SQLite's online backup API to
+`<database folder>/backups/` and keeps the newest seven. To back up by hand use
+the SQLite CLI `.backup`; copying only the main file while WAL is active is unsafe.
 
 | Table | Identity / purpose |
 |---|---|
@@ -52,8 +62,10 @@ limits are reported and incomplete backtests are refused.
 Every publication creates an immutable generation. A completed adjusted overlap
 that changes triggers a full covered-range rebuild before publication. Accessed
 series receive a full audit at least weekly. Refreshes are demand driven while
-the application is running, not a separate scheduled process. Revisions are
-currently retained; monitor database size if retaining years of minute history.
+the application is running, not a separate scheduled process. After each
+publication, superseded generations are deleted once they are not among the three
+newest and were replaced more than an hour ago, so pinned revisions keep working
+for follow-up requests without the file growing with every refresh.
 
 Existing candle response shapes and query parameters remain available. Responses
 add `data_status` with source, last refresh, data-through time, completeness,

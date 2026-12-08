@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import net from 'node:net';
-import { existsSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { chromium } from 'playwright-core';
 
@@ -40,13 +42,28 @@ async function startDashboard() {
     return { url: process.env.DASHBOARD_URL.replace(/\/$/, ''), process: null };
   }
   const port = await freePort();
+  // Run against pinned settings instead of whatever the dashboard last saved:
+  // the trading window starts at regular market, and the test's own writes
+  // (trading window, market-data cache) go to a throwaway copy.
+  const fixtureDir = mkdtempSync(join(tmpdir(), 'dashboard-smoke-'));
+  const marketHours = JSON.parse(readFileSync(`${ROOT}/config/market_hours.json`, 'utf8'));
+  marketHours.active_trading_window = 'regular market';
+  writeFileSync(join(fixtureDir, 'market_hours.json'), `${JSON.stringify(marketHours, null, 2)}\n`);
+  const marketDb = `${ROOT}/data/market_data.sqlite3`;
+  if (existsSync(marketDb)) copyFileSync(marketDb, join(fixtureDir, 'market_data.sqlite3'));
+  process.on('exit', () => rmSync(fixtureDir, { recursive: true, force: true }));
   const python = existsSync(`${ROOT}/.venv/bin/python`) ? `${ROOT}/.venv/bin/python` : 'python3';
   const child = spawn(
     python,
     ['-m', 'uvicorn', 'tradingview_mcp.ui.server:app', '--host', '127.0.0.1', '--port', String(port)],
     {
       cwd: ROOT,
-      env: { ...process.env, PYTHONPATH: `${ROOT}/src` },
+      env: {
+        ...process.env,
+        PYTHONPATH: `${ROOT}/src`,
+        MARKET_HOURS_CONFIG: join(fixtureDir, 'market_hours.json'),
+        MARKET_DATA_DB_PATH: join(fixtureDir, 'market_data.sqlite3'),
+      },
       stdio: ['ignore', 'pipe', 'pipe'],
     },
   );

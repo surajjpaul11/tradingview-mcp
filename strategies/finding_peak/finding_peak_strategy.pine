@@ -1,0 +1,144 @@
+//@version=6
+strategy("Finding Peak", overlay = true, pyramiding = 0, default_qty_type = strategy.percent_of_equity, default_qty_value = 100, max_bars_back = 100, max_lines_count = 100, commission_type = strategy.commission.percent, commission_value = 0.15)
+
+if not timeframe.isweekly or timeframe.multiplier != 1
+    runtime.error("Finding Peak requires a one-week chart.")
+
+int confirmations = input.int(1, "Consecutive breaks", options = [1, 2])
+bool recovery = input.bool(true, "Failed-break recovery")
+bool marketFilter = input.bool(false, "Require market below 30-week SMA at tops")
+string marketSymbol = input.symbol("AMEX:SPY", "Market benchmark")
+bool rsiFilter = input.bool(false, "Require RSI divergence")
+bool volumeFilter = input.bool(false, "Require 1.2× volume on resistance breaks")
+bool closeFilter = input.bool(false, "Require close in top 30% on resistance breaks")
+
+float atr = ta.rma(ta.tr(false), 14)
+float rsi = ta.rsi(close, 14)
+float priorVolume = ta.sma(volume[1], 20)
+[marketClose, marketSma] = request.security(marketSymbol, "1W", [close, ta.sma(close, 30)], gaps = barmerge.gaps_on, lookahead = barmerge.lookahead_off)
+
+type Pivot
+    int index
+    float price
+    float strength
+
+var array<Pivot> highs = array.new<Pivot>()
+var array<Pivot> lows = array.new<Pivot>()
+
+// Match the Python rule for tied highs and lows.
+bool pivotHigh = high[2] >= high and high[2] >= high[1] and high[2] >= high[3] and high[2] >= high[4]
+bool pivotLow = low[2] <= low and low[2] <= low[1] and low[2] <= low[3] and low[2] <= low[4]
+
+project(Pivot first, Pivot second, int index) =>
+    first.price + ((second.price - first.price) / (second.index - first.index)) * (index - first.index)
+
+isClear(Pivot first, Pivot second, bool support) =>
+    bool clear = true
+    for index = first.index + 1 to bar_index
+        if index != second.index
+            float value = project(first, second, index)
+            float observed = close[bar_index - index]
+            bool crossed = index < second.index ? (support ? observed < value : observed > value) : (support ? observed <= value : observed >= value)
+            if value > 0 and crossed
+                clear := false
+                break
+    clear
+
+// Prefer the most recent valid first anchor, then the most recent second.
+chooseLine(array<Pivot> points, bool support) =>
+    Pivot first = na
+    Pivot second = na
+    int count = points.size()
+    if count >= 2
+        for i = count - 2 to 0
+            Pivot a = points.get(i)
+            if bar_index - a.index <= 25
+                for j = count - 1 to i + 1
+                    Pivot b = points.get(j)
+                    if b.index - a.index >= 4 and (support ? b.price > a.price : b.price < a.price) and isClear(a, b, support)
+                        first := a
+                        second := b
+                        break
+                if not na(first)
+                    break
+    [first, second]
+
+diverges(array<Pivot> points, bool bearish) =>
+    bool result = false
+    int count = points.size()
+    if count >= 2
+        Pivot a = points.get(count - 2)
+        Pivot b = points.get(count - 1)
+        result := bearish ? b.price > a.price and b.strength < a.strength : b.price < a.price and b.strength > a.strength
+    result
+
+var bool bullish = true
+var bool started = false
+var float savedHigh = na
+var Pivot first = na
+var Pivot second = na
+var int breaches = 0
+float support = na
+float resistance = na
+bool top = false
+bool bottom = false
+bool reclaim = false
+
+if barstate.isconfirmed
+    if pivotHigh
+        highs.push(Pivot.new(bar_index - 2, high[2], rsi[2]))
+    if pivotLow
+        lows.push(Pivot.new(bar_index - 2, low[2], rsi[2]))
+    // Retain two older pivots for the optional divergence check.
+    while highs.size() > 2 and bar_index - highs.first().index > 26
+        highs.shift()
+    while lows.size() > 2 and bar_index - lows.first().index > 26
+        lows.shift()
+
+    if na(first) == false and bar_index - first.index > 26
+        first := na
+        second := na
+        breaches := 0
+
+    if not na(atr) and bar_index >= 14 and (started or not marketFilter or not na(marketSma))
+        if not started
+            strategy.entry("Shares", strategy.long)
+            started := true
+        if not na(first)
+            float lineValue = project(first, second, bar_index)
+            support := bullish ? lineValue : na
+            resistance := bullish ? na : lineValue
+            float distance = bullish ? lineValue - close : close - lineValue
+            breaches := lineValue > 0 and distance > atr * 0.25 ? breaches + 1 : 0
+        bool lineBreak = breaches == confirmations
+        reclaim := recovery and not na(savedHigh) and close > savedHigh
+        bool marketOK = not marketFilter or not bullish or marketClose < marketSma
+        bool rsiOK = not rsiFilter or diverges(bullish ? highs : lows, bullish)
+        bool volumeOK = bullish or not volumeFilter or (priorVolume > 0 and volume / priorVolume >= 1.2)
+        bool closeOK = bullish or not closeFilter or (high > low and (close - low) / (high - low) >= 0.7)
+        if lineBreak or reclaim
+            if reclaim or (marketOK and rsiOK and volumeOK and closeOK)
+                top := bullish
+                bottom := not bullish
+                if top
+                    savedHigh := high
+                    strategy.close("Shares")
+                else
+                    savedHigh := na
+                    strategy.entry("Shares", strategy.long)
+                bullish := not bullish
+            first := na
+            second := na
+            breaches := 0
+        if na(first) and not top and not bottom
+            [nextFirst, nextSecond] = chooseLine(bullish ? lows : highs, bullish)
+            first := nextFirst
+            second := nextSecond
+            if not na(first)
+                line.new(first.index, first.price, second.index, second.price, color = color.new(bullish ? color.blue : color.green, 55))
+
+plot(support, "Rising support", color.blue, style = plot.style_linebr)
+plot(resistance, "Falling resistance", color.green, style = plot.style_linebr)
+plotshape(top, "Top", shape.triangledown, location.abovebar, color.red)
+plotshape(bottom and not reclaim, "Bottom", shape.triangleup, location.belowbar, color.green)
+plotshape(reclaim, "Failed-break recovery", shape.diamond, location.belowbar, color.teal)

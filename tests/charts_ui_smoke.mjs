@@ -8,12 +8,12 @@ const ROOT=new URL('..',import.meta.url).pathname.replace(/\/$/,'');
 const chrome=['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome','/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'].find(existsSync);
 const freePort=async()=>{
   for(let port=8001;port<=8004;port++){
-    const available=await new Promise((resolve)=>{const server=net.createServer();server.once('error',()=>resolve(false));server.listen(port,'0.0.0.0',()=>server.close(()=>resolve(true)));});
+    const available=await new Promise((resolve)=>{const server=net.createServer();server.once('error',()=>resolve(false));server.listen(port,'127.0.0.1',()=>server.close(()=>resolve(true)));});
     if(available)return port;
   }
   throw new Error('No free test port in 8001–8004');
 };
-async function start(){const port=await freePort();const python=process.env.PYTHON_BIN||(existsSync(`${ROOT}/.venv/bin/python`)?`${ROOT}/.venv/bin/python`:'python3');const child=spawn(python,['-m','uvicorn','tradingview_mcp.ui.server:app','--host','0.0.0.0','--port',String(port)],{cwd:ROOT,env:{...process.env,PYTHONPATH:`${ROOT}/src`},stdio:'ignore'});const url=`http://127.0.0.1:${port}`;for(let i=0;i<100;i++){try{if((await fetch(`${url}/charts`)).ok)return{url,child};}catch{}await new Promise((r)=>setTimeout(r,100));}throw new Error('charts server did not start');}
+async function start(){const port=await freePort();const python=process.env.PYTHON_BIN||(existsSync(`${ROOT}/.venv/bin/python`)?`${ROOT}/.venv/bin/python`:'python3');const child=spawn(python,['-m','uvicorn','tradingview_mcp.ui.server:app','--host','127.0.0.1','--port',String(port)],{cwd:ROOT,env:{...process.env,PYTHONPATH:`${ROOT}/src`},stdio:'ignore'});const url=`http://127.0.0.1:${port}`;for(let i=0;i<100;i++){try{if((await fetch(`${url}/charts`)).ok)return{url,child};}catch{}await new Promise((r)=>setTimeout(r,100));}throw new Error('charts server did not start');}
 assert.ok(chrome,'Chrome or Edge is required');
 const dashboard=await start();const browser=await chromium.launch({executablePath:chrome,headless:true});const page=await browser.newPage({viewport:{width:1440,height:900}});const errors=[];page.on('pageerror',(error)=>errors.push(error.message));page.setDefaultTimeout(15000);
 await page.addInitScript(()=>{

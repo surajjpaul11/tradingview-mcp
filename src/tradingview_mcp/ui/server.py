@@ -808,6 +808,84 @@ async def api_trades(symbol: str, source: str = "yahoo", strategy: str = None, t
             
     return {"trades": trades}
 
+def _build_equity_curve(candles: list[dict], trade_log: list[dict], initial_capital: float = 10000.0) -> list[dict]:
+    """Build a bar-by-bar equity and drawdown curve from candles and a trade log."""
+    if not candles:
+        return []
+    first_close = float(candles[0].get("close") or 0.0)
+    if first_close <= 0:
+        return []
+
+    date_to_idx = {str(c.get("date", "")).strip(): idx for idx, c in enumerate(candles) if c.get("date")}
+    sorted_trades = sorted(
+        [t for t in (trade_log or []) if t.get("entry_date")],
+        key=lambda t: str(t.get("entry_date")),
+    )
+
+    parsed_trades = []
+    running_cash = float(initial_capital)
+    for t in sorted_trades:
+        entry_idx = date_to_idx.get(str(t.get("entry_date", "")).strip())
+        if entry_idx is None:
+            continue
+        exit_date = str(t.get("exit_date") or "").strip()
+        exit_idx = date_to_idx.get(exit_date, len(candles) - 1) if exit_date else len(candles) - 1
+        entry_price = float(t.get("entry_price") or candles[entry_idx]["close"] or 1.0)
+        side = str(t.get("side") or "long").lower()
+        bal_before = float(t["balance_before"]) if t.get("balance_before") is not None else running_cash
+        if t.get("balance_after") is not None:
+            bal_after = float(t["balance_after"])
+        else:
+            ret_pct = float(t.get("return_pct") or 0.0)
+            bal_after = bal_before * (1.0 + ret_pct / 100.0)
+        pos_val = float(t["position_value"]) if t.get("position_value") is not None else bal_before
+        running_cash = bal_after
+        parsed_trades.append({
+            "entry_idx": entry_idx,
+            "exit_idx": max(entry_idx, exit_idx),
+            "entry_price": entry_price,
+            "side": side,
+            "bal_before": bal_before,
+            "bal_after": bal_after,
+            "pos_val": pos_val,
+        })
+
+    curve = []
+    peak_eq = float(initial_capital)
+    t_ptr = 0
+    realized_equity = float(initial_capital)
+
+    for idx, c in enumerate(candles):
+        while t_ptr < len(parsed_trades) and parsed_trades[t_ptr]["exit_idx"] < idx:
+            realized_equity = parsed_trades[t_ptr]["bal_after"]
+            t_ptr += 1
+
+        eq = realized_equity
+        if t_ptr < len(parsed_trades):
+            tr = parsed_trades[t_ptr]
+            if tr["entry_idx"] <= idx < tr["exit_idx"]:
+                close_p = float(c.get("close") or tr["entry_price"])
+                if tr["entry_price"] > 0:
+                    if tr["side"] == "short":
+                        unrealized = tr["pos_val"] * ((tr["entry_price"] - close_p) / tr["entry_price"])
+                    else:
+                        unrealized = tr["pos_val"] * ((close_p - tr["entry_price"]) / tr["entry_price"])
+                    eq = tr["bal_before"] + unrealized
+            elif idx == tr["exit_idx"]:
+                eq = tr["bal_after"]
+
+        peak_eq = max(peak_eq, eq)
+        dd_pct = ((eq - peak_eq) / peak_eq * 100.0) if peak_eq > 0 else 0.0
+        bnh_eq = float(initial_capital) * (float(c.get("close") or first_close) / first_close)
+        curve.append({
+            "time": int(c["time"]),
+            "strategy_equity": round(eq, 2),
+            "bnh_equity": round(bnh_eq, 2),
+            "drawdown_pct": round(dd_pct, 2),
+        })
+    return curve
+
+
 @app.get("/api/stats")
 @history_endpoint
 async def api_stats(symbol: str = "PORTFOLIO", source: str = "yahoo", strategy: str = None, timeframe: str = "1d", period: str = "1y", trading_window: str = None, channel_mult: float = None, lookback: int = None, use_stop_loss: bool = True, midline_reentry: bool = False, midline_cross: bool = False, lower_reclaim: bool = True, channel_inflection: bool = True, channel_curl_mode: str = "both", full_candle: bool = None, use_wick: bool = None, confirm_candles: int = None, pivot_lookback: int = None, inverse_color_trigger: bool = None, line_angle: float = None, stop_loss_mode: str = None, min_anchor_bars: int = None, anchor_source: str = None, validation_boundary: str = None, trendline_tolerance: float = None, gap_up: bool = None, gap_down: bool = None, staggered_lines: bool = None, reentry_mode: str = None, reentry_rsi: bool = None, reentry_ema: bool = None, reentry_price_breakout: bool = None, reentry_volume: bool = None, line_breakout_buy: bool = None, entry_barrier_sell: bool = None, start_date: str = None, end_date: str = None, compounding: bool = None, initial_capital: float = None, peak_reclaim_full_candle: bool = None, snapshot_id: str = None, data_revision: str = None, commission_pct: float = None, slippage_pct: float = None, adaptive_tightening: bool = None, adaptive_pivot_bars: int = None, adaptive_min_improvement_atr: float = None):
@@ -834,9 +912,19 @@ async def api_stats(symbol: str = "PORTFOLIO", source: str = "yahoo", strategy: 
 
             p = _resolve_sloped_params(clean_sym, full_candle, use_wick, confirm_candles, pivot_lookback, inverse_color_trigger, line_angle, stop_loss_mode, min_anchor_bars, anchor_source, validation_boundary, trendline_tolerance, gap_up, gap_down, staggered_lines, reentry_mode, reentry_rsi, reentry_ema, reentry_price_breakout, reentry_volume, line_breakout_buy, entry_barrier_sell, compounding, initial_capital, peak_reclaim_full_candle, adaptive_tightening, adaptive_pivot_bars, adaptive_min_improvement_atr)
             res = run_sl_backtest(symbol=clean_sym, period=actual_period, interval=actual_tf, candles=candles, **p)
-            tot_trades = res.get("total_trades", 0)
+            trade_log = res.get("trade_log", [])
+            tot_trades = res.get("total_trades", len(trade_log))
             tot_pnl_usd = round(res.get("final_capital", p["initial_capital"]) - p["initial_capital"], 2)
             wr = res.get("win_rate_pct", 0.0)
+            winning_trades = res.get("winning_trades")
+            if winning_trades is None:
+                winning_trades = sum(1 for t in trade_log if float(t.get("return_pct", 0.0)) > 0)
+            losing_trades = res.get("losing_trades")
+            if losing_trades is None:
+                losing_trades = max(0, tot_trades - winning_trades)
+            pf = res.get("profit_factor", 0.0)
+            if isinstance(pf, float) and math.isinf(pf):
+                pf = 999.99
             return {
                 "total_trades": tot_trades,
                 "total_pnl_usd": tot_pnl_usd,
@@ -846,8 +934,17 @@ async def api_stats(symbol: str = "PORTFOLIO", source: str = "yahoo", strategy: 
                 "total_pnl_pct": res.get("total_return_pct", 0.0),
                 "buy_and_hold_pct": res.get("buy_and_hold_return_pct", 0.0),
                 "win_rate_pct": wr,
-                "winning_trades": int(tot_trades * (wr / 100.0)),
-                "losing_trades": tot_trades - int(tot_trades * (wr / 100.0)),
+                "winning_trades": winning_trades,
+                "losing_trades": losing_trades,
+                "max_drawdown_pct": res.get("max_drawdown_pct", 0.0),
+                "profit_factor": pf,
+                "sharpe_ratio": res.get("sharpe_ratio", 0.0),
+                "expectancy_pct": res.get("expectancy_pct", 0.0),
+                "avg_gain_pct": res.get("avg_gain_pct", 0.0),
+                "avg_loss_pct": res.get("avg_loss_pct", 0.0),
+                "long_trades": res.get("long_trades", tot_trades),
+                "short_trades": res.get("short_trades", 0),
+                "equity_curve": _build_equity_curve(candles, trade_log, float(res.get("initial_capital", p["initial_capital"]))),
                 "filters": {"strategy": "sloped_lines", "symbol": clean_sym, **p,
                             "timeframe": actual_tf, "period": actual_period},
             }
@@ -894,17 +991,36 @@ async def api_stats(symbol: str = "PORTFOLIO", source: str = "yahoo", strategy: 
                 candles=candles,
                 **ec_kwargs,
             )
-            tot_trades = res.get("total_trades", 0)
+            trade_log = res.get("trade_log", [])
+            tot_trades = res.get("total_trades", len(trade_log))
             tot_pnl_usd = round(res.get("final_capital", 10000.0) - 10000.0, 2)
             wr = res.get("win_rate_pct", 0.0)
+            winning_trades = res.get("winning_trades")
+            if winning_trades is None:
+                winning_trades = sum(1 for t in trade_log if float(t.get("return_pct", 0.0)) > 0)
+            losing_trades = res.get("losing_trades")
+            if losing_trades is None:
+                losing_trades = max(0, tot_trades - winning_trades)
+            pf = res.get("profit_factor", 0.0)
+            if isinstance(pf, float) and math.isinf(pf):
+                pf = 999.99
             return {
                 "total_trades": tot_trades,
                 "total_pnl_usd": tot_pnl_usd,
+                "initial_capital": 10000.0,
+                "final_capital": res.get("final_capital", 10000.0),
                 "total_pnl_pct": res.get("total_return_pct", 0.0),
                 "buy_and_hold_pct": res.get("buy_and_hold_return_pct", 0.0),
                 "win_rate_pct": wr,
-                "winning_trades": int(tot_trades * (wr / 100.0)),
-                "losing_trades": tot_trades - int(tot_trades * (wr / 100.0)),
+                "winning_trades": winning_trades,
+                "losing_trades": losing_trades,
+                "max_drawdown_pct": res.get("max_drawdown_pct", 0.0),
+                "profit_factor": pf,
+                "sharpe_ratio": res.get("sharpe_ratio", 0.0),
+                "expectancy_pct": res.get("expectancy_pct", 0.0),
+                "avg_gain_pct": res.get("avg_gain_pct", 0.0),
+                "avg_loss_pct": res.get("avg_loss_pct", 0.0),
+                "equity_curve": _build_equity_curve(candles, trade_log, 10000.0),
                 "filters": {
                     "strategy": "enhanced_channel",
                     "symbol": clean_sym,

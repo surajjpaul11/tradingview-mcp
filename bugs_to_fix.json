@@ -205,6 +205,18 @@
       "fixed": true,
       "fixed_in": "",
       "verified": "154 Python tests pass, including new tests for invalid symbols and symbol-specific failures. Live: see commit message."
+    },
+    {
+      "id": "BUG-013",
+      "title": "Saved Best badge keeps showing the previous ticker after a data-revision error",
+      "found": "2026-12-08",
+      "branch": "develop",
+      "symptom": "In tests/dashboard_ui_smoke.mjs (trading window pinned to regular market), switching the ticker from AAPL to SPY loads the SPY chart at 1D/1Y, but #best-params-badge keeps the AAPL title. The page shows 'Requested data revision does not cover this window'.",
+      "cause": "Not confirmed. The error comes from MarketDataStore.history when a request carries a data revision that the stored coverage doesn't include. One possibility: the previous ticker's revision or snapshot is reused for the new ticker, and the failed request stops the badge refresh.",
+      "fix": "",
+      "fixed": false,
+      "fixed_in": "",
+      "verified": ""
     }
   ]
 }

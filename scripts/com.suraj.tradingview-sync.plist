@@ -4,7 +4,8 @@
                launchctl load ~/Library/LaunchAgents/com.suraj.tradingview-sync.plist
      Run now:  launchctl start com.suraj.tradingview-sync
      Remove:   launchctl unload ~/Library/LaunchAgents/com.suraj.tradingview-sync.plist
-     Edit the two paths below if the worktree moves. -->
+     Runs in the main checkout (develop), which holds .env and the trading data/trades.db.
+     Edit the paths below if that checkout moves. -->
 <plist version="1.0">
 <dict>
     <key>Label</key>
@@ -12,7 +13,7 @@
 
     <key>ProgramArguments</key>
     <array>
-        <string>/Users/spaul11/Projects/TRADINGVIEW_worktrees/tradingview-claude-cowork/scripts/sync_alpaca_trades.sh</string>
+        <string>/Users/spaul11/Projects/TRADINGVIEW_worktrees/tradingview-mcp/scripts/sync_alpaca_trades.sh</string>
     </array>
 
     <key>StartCalendarInterval</key>
@@ -28,8 +29,8 @@
     <false/>
 
     <key>StandardOutPath</key>
-    <string>/Users/spaul11/Projects/TRADINGVIEW_worktrees/tradingview-claude-cowork/data/alpaca_sync.launchd.log</string>
+    <string>/Users/spaul11/Projects/TRADINGVIEW_worktrees/tradingview-mcp/data/alpaca_sync.launchd.log</string>
     <key>StandardErrorPath</key>
-    <string>/Users/spaul11/Projects/TRADINGVIEW_worktrees/tradingview-claude-cowork/data/alpaca_sync.launchd.log</string>
+    <string>/Users/spaul11/Projects/TRADINGVIEW_worktrees/tradingview-mcp/data/alpaca_sync.launchd.log</string>
 </dict>
 </plist>

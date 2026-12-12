@@ -26,12 +26,12 @@ Scheduled daily at 16:00 local via launchd:
 
 ```bash
 cp scripts/com.suraj.tradingview-sync.plist ~/Library/LaunchAgents/
-launchctl load ~/Library/LaunchAgents/com.suraj.tradingview-sync.plist
+launchctl load ~/Library/LaunchAgents/com.suraj.tradingview-sync.plist   # installed 2026-12-12
 launchctl start com.suraj.tradingview-sync     # run once now
 tail -20 data/alpaca_sync.log                  # results
 ```
 
-The plist has absolute paths to this worktree — edit them if it moves. Logs: `data/alpaca_sync.log`
+The plist runs the script in the main checkout (`~/Projects/TRADINGVIEW_worktrees/tradingview-mcp`, branch `develop`), because that is where `.env` (Alpaca paper keys) and the trading `data/trades.db` live. Edit its paths if that checkout moves. Logs: `data/alpaca_sync.log`
 (script output) and `data/alpaca_sync.launchd.log` (launchd's own). Both are git-ignored.
 
 ### Auto-push (macOS)

@@ -63,6 +63,7 @@ async function startDashboard() {
         PYTHONPATH: `${ROOT}/src`,
         MARKET_HOURS_CONFIG: join(fixtureDir, 'market_hours.json'),
         MARKET_DATA_DB_PATH: join(fixtureDir, 'market_data.sqlite3'),
+        TRADES_DB_PATH: join(fixtureDir, 'trades.db'),
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     },

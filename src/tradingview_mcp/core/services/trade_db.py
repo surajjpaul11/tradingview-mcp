@@ -23,19 +23,14 @@ from typing import Optional
 # ─── Database Path ────────────────────────────────────────────────────────────
 
 def _get_db_path() -> str:
-    """Return the path to the SQLite database file, creating dirs if needed."""
-    # Look for project root by checking for pyproject.toml
-    # Walk up from this file's location
-    current = Path(__file__).resolve()
-    for parent in [current] + list(current.parents):
-        if (parent / "pyproject.toml").exists():
-            db_dir = parent / "data"
-            db_dir.mkdir(exist_ok=True)
-            return str(db_dir / "trades.db")
-    # Fallback to cwd
-    db_dir = Path.cwd() / "data"
-    db_dir.mkdir(exist_ok=True)
-    return str(db_dir / "trades.db")
+    """Return the trade database path, creating its folder if needed.
+
+    One database shared by every checkout and worktree, next to the shared market
+    data in ~/.tradingview-mcp/. Set TRADES_DB_PATH to use another file (tests do).
+    """
+    path = Path(os.environ.get("TRADES_DB_PATH") or Path.home() / ".tradingview-mcp" / "trades.db").expanduser()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return str(path)
 
 
 def _get_connection(db_path: Optional[str] = None) -> sqlite3.Connection:

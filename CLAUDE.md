@@ -18,7 +18,7 @@ Claude skills with details for the Docker container (loaded on-demand to save to
 
 ## Daily Alpaca Sync (macOS)
 
-`scripts/sync_alpaca_trades.sh` reconciles `data/trades.db` against Alpaca: corrects entry prices to
+`scripts/sync_alpaca_trades.sh` reconciles the shared trade database (`~/.tradingview-mcp/trades.db`, override with `TRADES_DB_PATH`) against Alpaca: corrects entry prices to
 actual fills, closes rows whose position is gone at the broker, and flags open positions with no
 resting stop/target (day-TIF legs expire at the close — protected orders now use GTC).
 
@@ -31,7 +31,7 @@ launchctl start com.suraj.tradingview-sync     # run once now
 tail -20 data/alpaca_sync.log                  # results
 ```
 
-The plist runs the script in the main checkout (`~/Projects/TRADINGVIEW_worktrees/tradingview-mcp`, branch `develop`), because that is where `.env` (Alpaca paper keys) and the trading `data/trades.db` live. Edit its paths if that checkout moves. Logs: `data/alpaca_sync.log`
+The plist runs the script in the main checkout (`~/Projects/TRADINGVIEW_worktrees/tradingview-mcp`, branch `develop`), because that is the only checkout with `.env` (Alpaca paper keys). On failure (no `.env`, broker unreachable) it exits non-zero and shows a macOS notification. Edit its paths if that checkout moves. Logs: `data/alpaca_sync.log`
 (script output) and `data/alpaca_sync.launchd.log` (launchd's own). Both are git-ignored.
 
 ### Auto-push (macOS)

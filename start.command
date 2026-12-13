@@ -52,8 +52,9 @@ echo -e "\n${BOLD}[3/4] Checking trade database...${NC}"
 mkdir -p data
 TRADE_COUNT=$(uv run python -c "
 import sqlite3
+from tradingview_mcp.core.services.trade_db import _get_db_path
 try:
-    conn = sqlite3.connect('data/trades.db')
+    conn = sqlite3.connect(_get_db_path())
     cnt = conn.execute('SELECT COUNT(*) FROM trades').fetchone()[0]
     conn.close()
     print(cnt)
@@ -66,7 +67,8 @@ if [ "$TRADE_COUNT" -lt 50 ]; then
     uv run python -m tradingview_mcp.core.services.seed_backtests > /dev/null 2>&1
     TRADE_COUNT=$(uv run python -c "
 import sqlite3
-conn = sqlite3.connect('data/trades.db')
+from tradingview_mcp.core.services.trade_db import _get_db_path
+conn = sqlite3.connect(_get_db_path())
 print(conn.execute('SELECT COUNT(*) FROM trades').fetchone()[0])
 conn.close()
 " 2>/dev/null || echo "0")

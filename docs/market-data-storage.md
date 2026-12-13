@@ -16,7 +16,11 @@ The default is `~/.tradingview-mcp/market_data.sqlite3`: one database shared by
 every checkout and worktree, outside the repository and git. Set
 `MARKET_DATA_DB_PATH` to an absolute path to use another file. Keep SQLite on a
 local filesystem: WAL is not intended for network filesystems. Docker Compose
-mounts a named volume at `/app/market-data`, separate from `trades.db`.
+mounts a named volume at `/app/market-data`, which also holds `trades.db`.
+
+Trades use the same approach: `~/.tradingview-mcp/trades.db` is shared by every
+checkout and worktree, and `TRADES_DB_PATH` overrides it. It holds backtest-seeded
+trades plus paper and live trades, and the daily Alpaca sync reconciles it.
 
 Several UI/MCP processes may use the file at once (WAL, 30 second busy timeout,
 cross-process refresh leases). A process refuses to open a database written by a

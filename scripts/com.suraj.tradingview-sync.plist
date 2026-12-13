@@ -4,7 +4,7 @@
                launchctl load ~/Library/LaunchAgents/com.suraj.tradingview-sync.plist
      Run now:  launchctl start com.suraj.tradingview-sync
      Remove:   launchctl unload ~/Library/LaunchAgents/com.suraj.tradingview-sync.plist
-     Runs in the main checkout (develop), which holds .env and the trading data/trades.db.
+     Runs in the main checkout (develop), the only one with .env; trades live in ~/.tradingview-mcp/trades.db.
      Edit the paths below if that checkout moves. -->
 <plist version="1.0">
 <dict>

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,6 +32,43 @@ def _get_db_path() -> str:
     path = Path(os.environ.get("TRADES_DB_PATH") or Path.home() / ".tradingview-mcp" / "trades.db").expanduser()
     path.parent.mkdir(parents=True, exist_ok=True)
     return str(path)
+
+
+BACKUPS_KEPT = 7
+BACKUP_INTERVAL_SECONDS = 86400
+
+
+def backup_if_due(db_path: Optional[str] = None, keep: int = BACKUPS_KEPT,
+                  interval: int = BACKUP_INTERVAL_SECONDS, now: Optional[float] = None) -> Optional[Path]:
+    """Daily online-safe copy (SQLite backup API) into <db dir>/backups, keeping the newest `keep`.
+
+    Same scheme as the market-data backups. Returns the new file, or None if a recent one exists.
+    """
+    path = Path(db_path or _get_db_path())
+    if not path.exists():
+        return None
+    now = time.time() if now is None else now
+    folder = path.parent / "backups"
+    folder.mkdir(parents=True, exist_ok=True)
+    pattern = path.stem + "-*.sqlite3"
+    existing = sorted(folder.glob(pattern))
+    created = None
+    if not existing or now - existing[-1].stat().st_mtime >= interval:
+        stamp = datetime.fromtimestamp(now, timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        created = folder / f"{path.stem}-{stamp}.sqlite3"
+        partial = created.with_suffix(".partial")
+        source = sqlite3.connect(path, timeout=30)
+        target = sqlite3.connect(partial)
+        try:
+            source.backup(target)
+        finally:
+            target.close()
+            source.close()
+        os.replace(partial, created)
+        existing = sorted(folder.glob(pattern))
+    for old in existing[:-keep]:
+        old.unlink(missing_ok=True)
+    return created
 
 
 def _get_connection(db_path: Optional[str] = None) -> sqlite3.Connection:

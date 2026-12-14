@@ -19,6 +19,7 @@ import yfinance as yf
 
 # Import existing DB queries and backtesting service
 from tradingview_mcp.core.services.trade_db import get_trade_history, get_pnl_summary, _get_db_path, _get_connection, init_db
+from tradingview_mcp.core.services.trade_db import backup_if_due as backup_trades_if_due
 from tradingview_mcp.core.services.backtest_service import run_backtest, _STRATEGY_MAP
 from tradingview_mcp.core.services.seed_backtests import seed_backtest_data, _format_iso_datetime
 from tradingview_mcp.core.services.opportunity_service import DEFAULT_WATCHLIST, scan_opportunities
@@ -131,6 +132,10 @@ def _ensure_seeded():
     if _SEEDED_IN_PROCESS:
         return
     init_db()
+    try:
+        backup_trades_if_due()
+    except Exception as exc:  # a failed backup must not stop the dashboard
+        print(f"trades.db backup failed: {exc}")
     db_path = _get_db_path()
     conn = sqlite3.connect(db_path)
     try:

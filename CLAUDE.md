@@ -31,7 +31,7 @@ launchctl start com.suraj.tradingview-sync     # run once now
 tail -20 data/alpaca_sync.log                  # results
 ```
 
-The plist runs the script in the main checkout (`~/Projects/TRADINGVIEW_worktrees/tradingview-mcp`, branch `develop`), because that is the only checkout with `.env` (Alpaca paper keys). On failure (no `.env`, broker unreachable) it exits non-zero and shows a macOS notification. Edit its paths if that checkout moves. Logs: `data/alpaca_sync.log`
+The plist runs the script in the main checkout (`~/Projects/TRADINGVIEW_worktrees/tradingview-mcp`, branch `develop`), because that is the only checkout with `.env` (Alpaca paper keys). Before syncing it takes the daily backups of both shared databases (`~/.tradingview-mcp/backups/`, newest 7 kept). On failure (no `.env`, backup failed, broker unreachable) it exits non-zero and shows a macOS notification. Edit its paths if that checkout moves. Logs: `data/alpaca_sync.log`
 (script output) and `data/alpaca_sync.launchd.log` (launchd's own). Both are git-ignored.
 
 ### Auto-push (macOS)

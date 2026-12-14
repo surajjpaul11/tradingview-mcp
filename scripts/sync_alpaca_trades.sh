@@ -24,6 +24,19 @@ notify() {
 
 {
   echo "──────── $(date '+%Y-%m-%d %H:%M:%S %Z') ────────"
+  # Daily backups of the shared databases, taken before the sync changes anything.
+  # Done here because a dashboard that stays up for days only backs up when it starts.
+  if ! PYTHONPATH=src uv run python -c "
+from tradingview_mcp.core.services.trade_db import backup_if_due
+from tradingview_mcp.core.services.market_data_store import MarketDataStore
+for name, made in (('trades', backup_if_due()), ('market data', MarketDataStore().backup_if_due())):
+    print(f'backup {name}:', made or 'recent backup exists')
+"; then
+      echo "ERROR: database backup failed"
+      echo "exit: 3"
+      notify "Backing up the shared databases failed."
+      exit 3
+  fi
   if [ ! -f "$PROJECT_DIR/.env" ]; then
       echo "ERROR: no .env in $PROJECT_DIR — cannot reach Alpaca."
       echo "exit: 1"

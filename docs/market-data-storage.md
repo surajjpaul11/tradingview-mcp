@@ -21,6 +21,8 @@ mounts a named volume at `/app/market-data`, which also holds `trades.db`.
 Trades use the same approach: `~/.tradingview-mcp/trades.db` is shared by every
 checkout and worktree, and `TRADES_DB_PATH` overrides it. It holds backtest-seeded
 trades plus paper and live trades, and the daily Alpaca sync reconciles it.
+Both databases get a daily SQLite-backup copy in `~/.tradingview-mcp/backups/`
+(newest 7 kept), taken by the 16:00 Alpaca sync job and when a dashboard starts.
 
 Several UI/MCP processes may use the file at once (WAL, 30 second busy timeout,
 cross-process refresh leases). A process refuses to open a database written by a

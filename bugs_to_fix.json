@@ -232,7 +232,7 @@
       "cause": "run_sloped_lines used position['entry_low'] both as the stop level and as the support anchor. The pullback rule lowers entry_low on every lower low (to re-anchor the future support line), so the stop barrier entry_low - ATR moved down with price. Only the ATR mode is affected: the plain entry barrier exits on the first lower low, before the adjustment runs.",
       "fix": "Record stop_low when the position is first checked and compute the barrier from it. entry_low still follows pullbacks for the support anchor.",
       "fixed": true,
-      "fixed_in": "",
+      "fixed_in": "f2e145b",
       "verified": "New test test_atr_stop_stays_anchored_to_entry_low_during_slow_decline fails before the fix and passes after; all 50 sloped-lines tests pass. SPY saved preset (2025-09-23..2026-09-22, current Yahoo candles): 2.69% / 12 trades before, 3.00% / 13 trades after."
     },
     {

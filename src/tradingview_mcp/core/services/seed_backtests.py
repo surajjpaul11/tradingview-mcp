@@ -28,8 +28,14 @@ def _format_iso_datetime(date_str: str, default_time: str = "09:30:00") -> str:
         return f"{date_part}T{time_part}+00:00"
     return f"{s}T{default_time}+00:00"
 
-def seed_backtest_data(db_path: str = None) -> int:
-    """Import historical trades from all backtest JSON files into trades.db."""
+def seed_backtest_data(db_path: str = None, replace: bool = False) -> int:
+    """Import historical trades from backtest JSON files into trades.db.
+
+    Additive by default: a file already imported (same "Backtest from <file>" note) is skipped,
+    and nothing is deleted. trades.db is shared by every worktree, so a dashboard start must not
+    wipe trades another worktree or the dashboard saved. replace=True (CLI: --replace) clears
+    earlier imports first; dashboard-saved trades (order_id AUTO_BACKTEST) are kept either way.
+    """
     init_db(db_path)
     conn = _get_connection(db_path)
     
@@ -46,14 +52,20 @@ def seed_backtest_data(db_path: str = None) -> int:
 
     print(f"Found {len(json_files)} backtest JSON files in {strategies_dir}")
     
-    # Clear previous backtest imports to remain idempotent
-    conn.execute("DELETE FROM trade_exits WHERE trade_id IN (SELECT trade_id FROM trades WHERE mode = 'backtest')")
-    conn.execute("DELETE FROM trades WHERE mode = 'backtest'")
-    conn.commit()
-    
+    if replace:
+        conn.execute("DELETE FROM trade_exits WHERE trade_id IN (SELECT trade_id FROM trades WHERE order_id = 'BACKTEST_IMPORT')")
+        conn.execute("DELETE FROM trades WHERE order_id = 'BACKTEST_IMPORT'")
+        conn.commit()
+    imported = {r[0] for r in conn.execute(
+        "SELECT DISTINCT notes FROM trades WHERE order_id = 'BACKTEST_IMPORT'")}
+
     inserted_trades = 0
-    
+    skipped_files = 0
+
     for jf in json_files:
+        if f"Backtest from {jf.name}" in imported:
+            skipped_files += 1
+            continue
         try:
             data = json.loads(jf.read_text())
             symbol = data.get("symbol")
@@ -126,8 +138,10 @@ def seed_backtest_data(db_path: str = None) -> int:
             
     conn.commit()
     conn.close()
-    print(f"Successfully seeded {inserted_trades} closed historical trades into trades.db!")
+    print(f"Seeded {inserted_trades} closed historical trades into trades.db "
+          f"({skipped_files} files already imported).")
     return inserted_trades
 
 if __name__ == "__main__":
-    seed_backtest_data()
+    import sys
+    seed_backtest_data(replace="--replace" in sys.argv[1:])

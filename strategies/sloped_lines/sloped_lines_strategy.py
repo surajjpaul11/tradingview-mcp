@@ -1335,7 +1335,12 @@ def run_sloped_lines(
             elif state == "holding" and position is not None:
                 # Before line forms, if price breaks below entry candle low, stop out!
                 entry_low = position["entry_low"]
-                stop_barrier = entry_low - (atr[i] if stop_loss_mode == "atr_stop_buffer" else 0.0)
+                # The protective stop stays at the entry low recorded when the
+                # position opened. entry_low below is only the support anchor
+                # and follows pullbacks; letting the stop follow it too made the
+                # ATR buffer ratchet downward on every lower low.
+                stop_low = position.setdefault("stop_low", entry_low)
+                stop_barrier = stop_low - (atr[i] if stop_loss_mode == "atr_stop_buffer" else 0.0)
                 entry_break = (price < stop_barrier) if full_candle else (lows[i] < stop_barrier)
                 if entry_barrier_sell and entry_break and (i > position["entry_bar"] or filled_long_at_open):
                     exec_price = price if full_candle else min(stop_barrier, candles[i]["open"])
@@ -1352,8 +1357,8 @@ def run_sloped_lines(
                         fallback_line = {
                             "type": "support",
                             "direction": "ascending",
-                            "anchor1": (position["entry_bar"], entry_low),
-                            "anchor2": (a2_bar, entry_low),
+                            "anchor1": (position["entry_bar"], stop_low),
+                            "anchor2": (a2_bar, stop_low),
                             "confirmed_at_bar": position["entry_bar"],
                         }
                     submit_order("sell", _entry_barrier_exit_reason(stop_loss_mode), i,

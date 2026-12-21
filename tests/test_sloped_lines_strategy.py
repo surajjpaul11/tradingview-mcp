@@ -725,6 +725,26 @@ class ExecutionTimingTests(unittest.TestCase):
         self.assertEqual(trades[0]["exit_price"], 90)
         self.assertEqual(trades[0]["exit_reason"], "atr_stop_buffer")
 
+    def test_atr_stop_stays_anchored_to_entry_low_during_slow_decline(self):
+        # Entry fills at the 01-04 open with entry low 97 (signal-bar body low) and
+        # an ATR of 2, so the stop sits at 95. Each later body low is less than one
+        # ATR under the one before, which used to drag the stop down with price.
+        candles = self.candles()[:4] + [
+            dict(date=f"2026-01-{day:02d}", open=o, high=h, low=l, close=c, volume=1000)
+            for day, (o, h, l, c) in enumerate([
+                (98, 99, 95.8, 96.5), (96.5, 97, 95.2, 95.5),
+                (95.5, 96, 94.6, 95), (95, 95.5, 94.2, 94.5),
+                (94, 95, 93, 94.5), (94.5, 95, 92, 92.5),
+            ], start=5)
+        ]
+        with patch.object(strategy, "calc_atr", return_value=[2.0] * len(candles)):
+            trades, _ = self.run_strategy(candles, stop_loss_mode="atr_stop_buffer")
+        self.assertEqual(trades[0]["entry_date"], "2026-01-04")
+        self.assertEqual(trades[0]["exit_reason"], "atr_stop_buffer")
+        self.assertEqual(trades[0]["exit_signal_date"], "2026-01-08")
+        self.assertEqual(trades[0]["exit_date"], "2026-01-09")
+        self.assertEqual(trades[0]["exit_price"], 94)
+
     def test_configured_strategies_fill_at_open_after_signal_with_real_pivots(self):
         rng = random.Random(42)
         candles = []

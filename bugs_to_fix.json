@@ -9,23 +9,23 @@
       "branch": "claude",
       "found_by": "Strengthened dashboard browser test (tests/dashboard_ui_smoke.mjs) failed with 'Browser errors: Value is null'.",
       "where": [
-        "src/tradingview_mcp/ui/static/app.js \u2192 updateDashboard()",
+        "src/tradingview_mcp/ui/static/app.js → updateDashboard()",
         "Thrown inside Lightweight Charts v4.1.3 (static/lightweight-charts.standalone.production.js)"
       ],
       "symptom": "Browser console logged 'Uncaught Error: Value is null' one to three times. The chart still ended up drawn correctly, so users couldn't see it. It failed the browser test, which treats any browser error as a failure.",
       "reproduce": [
         "Start the dashboard: ./start.command (or uv run python src/tradingview_mcp/ui/server.py).",
-        "Open it in Chrome with DevTools \u2192 Console open.",
+        "Open it in Chrome with DevTools → Console open.",
         "Click the Advanced tab. Pick resolution 12H and range 5Y.",
         "Change the strategy dropdown to Bollinger, then back to Sloped Lines (this loads saved best parameters and resets the chart to 1D / 1Y).",
         "Trigger any reload of the chart: click range 5Y, or the Regular tab.",
         "'Value is null' appears in the console shortly after the reload."
       ],
-      "reproduce_automated": "npm run test:ui \u2014 its final step (click 5Y right after switching back to Sloped Lines) is this sequence and now guards against regression. Waiting before the click did not avoid the bug; it is not a click-timing issue.",
+      "reproduce_automated": "npm run test:ui — its final step (click 5Y right after switching back to Sloped Lines) is this sequence and now guards against regression. Waiting before the click did not avoid the bug; it is not a click-timing issue.",
       "cause": "The main chart shares one time scale across the candles and every overlay line. updateDashboard() loaded the new candles first and removed the previous trendline/channel overlay series only later, after the new trendlines were fetched. Removing series after the swap shifted the shared time-scale positions under the new candles, so the library looked up bars at positions that no longer existed.",
       "stack_traces": [
-        "Error: Value is null at ensureNotNull \u2190 TimeScale._internal_timeRangeForLogicalRange \u2190 TimeScaleApi.getVisibleRange \u2190 TimeScaleApi._private__onVisibleBarsChanged (visible-time-range event)",
-        "Error: Value is null at ensureNotNull \u2190 SeriesBarColorer.Candlestick \u2190 SeriesCandlesticksPaneView._internal__createRawItem (drawing a candle)"
+        "Error: Value is null at ensureNotNull ← TimeScale._internal_timeRangeForLogicalRange ← TimeScaleApi.getVisibleRange ← TimeScaleApi._private__onVisibleBarsChanged (visible-time-range event)",
+        "Error: Value is null at ensureNotNull ← SeriesBarColorer.Candlestick ← SeriesCandlesticksPaneView._internal__createRawItem (drawing a candle)"
       ],
       "debug_tip": "For readable stack traces, temporarily replace the bundled library with https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.development.js",
       "dead_ends": [
@@ -47,9 +47,9 @@
       "branch": "codex/codex",
       "found_by": "AAPL 1Y / 1D chart review showed the descending resistance anchored on December 3 and December 26 crossing candle bodies before its January 27 breakout.",
       "where": [
-        "strategies/sloped_lines/sloped_lines_strategy.py \u2192 build_descending_resistance()",
-        "strategies/sloped_lines/sloped_lines_strategy.py \u2192 build_ascending_support()",
-        "src/tradingview_mcp/ui/static/app.js \u2192 fetchAndRenderTrendlines()"
+        "strategies/sloped_lines/sloped_lines_strategy.py → build_descending_resistance()",
+        "strategies/sloped_lines/sloped_lines_strategy.py → build_ascending_support()",
+        "src/tradingview_mcp/ui/static/app.js → fetchAndRenderTrendlines()"
       ],
       "symptom": "A trendline could visibly cut through one or more later candles, disappear as a valid candidate, then be selected again after price moved back to the other side. The chart also labeled the second anchor as the confirmation date even though a pivot becomes knowable only after the lookback bars complete.",
       "reproduce": [
@@ -59,7 +59,7 @@
       ],
       "cause": "Candidate validation checked candles only between the two anchors plus the current evaluation candle. It skipped every candle after anchor two and before the current candle, allowing an invalidated candidate to become valid again later. Swing points also discarded their actual confirmation bar, and the UI redrew only endpoint interpolation instead of the strategy's per-bar projection.",
       "fix": "Preserve each swing's actual confirmation bar; validate every candle from anchor one through the current bar; permit formation tolerance only before anchor two; invalidate on any selected body or wick touch after anchor two; use inclusive active-line breaks; and send one projected trendline value per candle to the UI.",
-      "verified": "The former December 3 \u2192 December 26 \u2192 January 27 line no longer appears. AAPL now draws a clear December 3 \u2192 April 23 resistance, activates it after the April 30 pivot confirmation, and ends it May 1. 42 Python tests pass and the 19-case dashboard browser matrix passes across Regular/Advanced, 1D/4H/12H, and 3M/1Y/5Y.",
+      "verified": "The former December 3 → December 26 → January 27 line no longer appears. AAPL now draws a clear December 3 → April 23 resistance, activates it after the April 30 pivot confirmation, and ends it May 1. 42 Python tests pass and the 19-case dashboard browser matrix passes across Regular/Advanced, 1D/4H/12H, and 3M/1Y/5Y.",
       "performance_impact": "For AAPL's saved 1Y / 1D parameters on data from 2025-09-26 through 2026-09-25, the corrected engine returns 15.83% across 4 trades with a 50.0% win rate. The stored 46.71% badge remains a historical baseline from the previous engine and requires re-optimization before replacement.",
       "fixed_in": {
         "commit": "feeb2c0",
@@ -189,10 +189,10 @@
       "branch": "tradingview-claude",
       "symptom": "Unavailable resolution/timeline buttons only explained themselves in a hover tooltip. On Hyperliquid the 1W timeline loaded about 6 days. Intraday resolutions with Max loaded the chart but Stats/Trades/Trendlines failed with 'Provider retention limit'. (The chart errors reported on 2026-12-06 were network timeouts to api.hyperliquid.xyz, not this bug.)",
       "cause": "Hyperliquid candleSnapshot serves only the latest 5000 candles per interval. Max requested history from 1970, so require_complete strategy endpoints saw incomplete coverage. 1W used Yahoo's '5d' trading-week period for 24/7 markets.",
-      "fix": "Clicking an unavailable pair shows an inline warning with the reason and one-click valid combinations (keep candle size or keep timeline); saved layouts with an invalid pair show it too. Hyperliquid 1W requests '7d'. Hyperliquid Max is clamped server-side to the retained 4990 base candles and labelled 'Max (\u2248N)'. Rebuilt the served chart bundle.",
+      "fix": "Clicking an unavailable pair shows an inline warning with the reason and one-click valid combinations (keep candle size or keep timeline); saved layouts with an invalid pair show it too. Hyperliquid 1W requests '7d'. Hyperliquid Max is clamped server-side to the retained 4990 base candles and labelled 'Max (≈N)'. Rebuilt the served chart bundle.",
       "fixed": true,
       "fixed_in": "",
-      "verified": "14 JS unit tests and 29 Python chart/market-store tests pass; charts lint and build pass. Live Hyperliquid on a local server: BTC 1m/1h/4h/12h/1d Max, 1h 7d, 2h 1Y and 30m 3M all return complete history; /api/stats for 1h and 1m Max returns 200. Browser: clicking 1Y on 1m shows the warning, choosing '4h \u00b7 1Y' loads the chart; no console errors."
+      "verified": "14 JS unit tests and 29 Python chart/market-store tests pass; charts lint and build pass. Live Hyperliquid on a local server: BTC 1m/1h/4h/12h/1d Max, 1h 7d, 2h 1Y and 30m 3M all return complete history; /api/stats for 1h and 1m Max returns 200. Browser: clicking 1Y on 1m shows the warning, choosing '4h · 1Y' loads the chart; no console errors."
     },
     {
       "id": "BUG-012",
@@ -213,6 +213,35 @@
       "branch": "develop",
       "symptom": "In tests/dashboard_ui_smoke.mjs (trading window pinned to regular market), switching the ticker from AAPL to SPY loads the SPY chart at 1D/1Y, but #best-params-badge keeps the AAPL title. The page shows 'Requested data revision does not cover this window'.",
       "cause": "Not confirmed. The error comes from MarketDataStore.history when a request carries a data revision that the stored coverage doesn't include. One possibility: the previous ticker's revision or snapshot is reused for the new ticker, and the failed request stops the badge refresh.",
+      "fix": "",
+      "fixed": false,
+      "fixed_in": "",
+      "verified": ""
+    },
+    {
+      "id": "BUG-014",
+      "title": "Sloped Lines ATR stop buffer drifts down with every lower low, so slow declines never stop out",
+      "found": "2026-12-21",
+      "branch": "tradingview-claude",
+      "symptom": "With entry_barrier_sell and stop_loss_mode=atr_stop_buffer, a long entered at 103 (entry low 102, ATR about 2) rode a steady decline to 86.5 without an atr_stop_buffer exit. The stop should have fired near 100.",
+      "reproduce": [
+        "Open a long before any support line forms, with entry_barrier_sell=true and stop_loss_mode=atr_stop_buffer.",
+        "Let each following body low fall less than one ATR below the previous one.",
+        "No atr_stop_buffer exit occurs; the trade closes at end_of_data or on a later support line."
+      ],
+      "cause": "run_sloped_lines used position['entry_low'] both as the stop level and as the support anchor. The pullback rule lowers entry_low on every lower low (to re-anchor the future support line), so the stop barrier entry_low - ATR moved down with price. Only the ATR mode is affected: the plain entry barrier exits on the first lower low, before the adjustment runs.",
+      "fix": "Record stop_low when the position is first checked and compute the barrier from it. entry_low still follows pullbacks for the support anchor.",
+      "fixed": true,
+      "fixed_in": "",
+      "verified": "New test test_atr_stop_stays_anchored_to_entry_low_during_slow_decline fails before the fix and passes after; all 50 sloped-lines tests pass. SPY saved preset (2025-09-23..2026-09-22, current Yahoo candles): 2.69% / 12 trades before, 3.00% / 13 trades after."
+    },
+    {
+      "id": "BUG-015",
+      "title": "Sloped Lines Saved Best returns predate the next-open fill correction and are heavily overstated",
+      "found": "2026-12-21",
+      "branch": "tradingview-claude",
+      "symptom": "Rerunning saved presets on their own windows with current Yahoo daily candles: AAPL saved 49.01% gives 48.72% on the pre-Nov-26 engine but 0.38% (37 trades, B&H 33.51%) on the current engine. SPY saved 17.07% gives 10.61% pre-Nov-26 and 2.69% now (B&H 16.61%). NVDA and AMD presets have no backtest_window, so they cannot be reproduced.",
+      "cause": "Merge ce0baa9 (bf35cb4 'sloped line conviction') moved completed-candle signals from same-candle fills to the next candle's open, removing look-ahead. strategies/sloped_lines/README.md already says saved backtests predate this and must be rerun; best_parameters.json and the dashboard badge still show the old numbers. A smaller part of the SPY gap (17.06 to 10.61) is Yahoo data drift: buy and hold moved from 17.87% to 16.61%.",
       "fix": "",
       "fixed": false,
       "fixed_in": "",

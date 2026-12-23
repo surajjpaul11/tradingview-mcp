@@ -4,7 +4,16 @@ strategy("9 EMA Pullback Reclaim • reference", overlay=true, initial_capital=1
 if not timeframe.isminutes or (timeframe.multiplier != 5 and timeframe.multiplier != 15)
     runtime.error("Select a regular-session 5 or 15 minute chart")
 riskPct = input.float(0.25, "Risk %", minval=0.01, maxval=1)
-minVolume = input.float(1.3, "Slot volume multiple", minval=0.1)
+preset = input.string("Baseline", "Preset", options=["Baseline", "Balanced", "Relaxed"])
+strictMode = preset == "Baseline"
+loose = preset == "Relaxed"
+momentum = strictMode ? 0.15 : loose ? 0.05 : 0.08
+maxAge = strictMode ? 5 : loose ? 10 : 8
+depth = strictMode ? 0.5 : loose ? 1.0 : 0.75
+room = strictMode ? 3.0 : loose ? 2.0 : 2.5
+cutoff = strictMode ? 690 : loose ? 900 : 780
+overrideVolume = input.float(0, "Slot volume multiple (0 uses preset)", minval=0)
+minVolume = overrideVolume > 0 ? overrideVolume : strictMode ? 1.3 : loose ? 1.0 : 1.1
 buffer = input.float(0.05, "ATR buffer", minval=0)
 daily() =>
     fast = ta.ema(close, 9)
@@ -15,7 +24,7 @@ daily() =>
     liquid = ta.sma(volume * close, 20) > 30000000
     nearHigh = close >= ta.highest(high, 252) * 0.8
     resistance = ta.highest(high, 20)
-    eligible = close > 10 and liquid and nearHigh and fast > mid and mid > slow and mid > mid[5] and age >= 1 and age <= 5 and contraction
+    eligible = close > 10 and liquid and nearHigh and fast > mid and mid > slow and mid > mid[5] and age >= 1 and age <= maxAge and (not strictMode or contraction)
     [fast[1], ta.atr(14)[1], resistance[1], eligible[1], close[1]/close[21]-1, close[1]]
 [ema, atr, peak, eligible, change20, prev] = request.security(syminfo.tickerid, "D", daily(), lookahead=barmerge.lookahead_on)
 benchmark = request.security("NASDAQ:QQQ", "D", close[1]/close[21]-1, lookahead=barmerge.lookahead_on)
@@ -51,18 +60,18 @@ if session.ismarket
     if strategy.position_size > 0 and strategy.position_size[1] == 0
         attempts += 1
         expires := na
-    if not na(expires) and (bar_index >= expires or newLow or minuteOfDay + timeframe.multiplier >= 690)
+    if not na(expires) and (bar_index >= expires or newLow or minuteOfDay + timeframe.multiplier >= cutoff)
         strategy.cancel("Long")
         expires := na
-    if strategy.position_size == 0 and na(expires) and attempts < 2 and minuteOfDay + timeframe.multiplier < 690
+    if strategy.position_size == 0 and na(expires) and attempts < 2 and minuteOfDay + timeframe.multiplier < cutoff
         armed := armed or low < ema
-        reclaim = close > math.max(ema, math.max(open,vw)) and close-low >= (high-low)*0.7
-        if eligible and change20 > math.max(0.15,benchmark) and armed and reclaim and sessionLow >= ema-0.5*atr and not na(baseline) and normal > 0 and volume >= minVolume*normal
+        reclaim = close > math.max(ema, (loose ? open : math.max(open,vw))) and close-low >= (high-low)*0.7
+        if eligible and change20 > math.max(momentum,benchmark) and armed and reclaim and sessionLow >= ema-depth*atr and not na(baseline) and normal > 0 and volume >= minVolume*normal
             trigger := high + syminfo.mintick
             stop := math.floor((sessionLow-buffer*atr)/syminfo.mintick)*syminfo.mintick
             risk = trigger-stop
             shares := int(math.min(strategy.equity*riskPct/100/risk, strategy.equity*0.2/trigger))
-            if shares > 0 and risk > 0 and risk <= 0.025*trigger and peak >= trigger+3*risk
+            if shares > 0 and risk > 0 and risk <= 0.025*trigger and peak >= trigger+room*risk
                 strategy.entry("Long", strategy.long, qty=shares, stop=trigger)
                 strategy.exit("Guard", "Long", stop=stop)
                 expires := bar_index+3

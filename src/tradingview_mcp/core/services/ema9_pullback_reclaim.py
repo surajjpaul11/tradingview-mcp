@@ -1,5 +1,6 @@
 """Regular-session US equities. All decisions use completed candles."""
 from collections import Counter, defaultdict, deque
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from math import floor, isfinite
 from statistics import mean
@@ -11,7 +12,26 @@ NY = ZoneInfo("America/New_York")
 NAME = "ema9_pullback_reclaim"
 
 
-def daily_setup(rows, benchmark):
+@dataclass(frozen=True)
+class Preset:
+    momentum: float
+    max_age: int
+    max_depth_atr: float
+    min_rvol: float
+    min_room_r: float
+    cutoff: int  # Exclusive, in exchange-local minutes since midnight.
+    require_contraction: bool
+    require_vwap: bool
+
+
+PRESETS = {
+    "baseline": Preset(.15, 5, .50, 1.30, 3.0, 690, True, True),
+    "balanced": Preset(.08, 8, .75, 1.10, 2.5, 780, False, True),
+    "relaxed": Preset(.05, 10, 1.0, 1.00, 2.0, 900, False, False),
+}
+
+
+def daily_setup(rows, benchmark, preset=PRESETS["baseline"]):
     """rows ends at yesterday's close. No intraday lookahead."""
     if len(rows) < 252:
         raise ValueError("Need 252 previous daily stock sessions")
@@ -31,20 +51,27 @@ def daily_setup(rows, benchmark):
         "price": closes[-1] > 10,
         "liquidity": mean(r["volume"] * r["close"] for r in rows[-20:]) > 30e6,
         "trend": ema > mid[-1] > calc_ema(closes, 50)[-1] and mid[-1] > mid[-6],
-        "momentum": change > .15,
+        "momentum": change > preset.momentum,
         "relative_strength": relative > 0,
         "near_high": closes[-1] >= .8 * max(highs[-252:]),
-        "pullback": 1 <= age <= 5,
-        "contraction": age > 0 and mean(r["volume"] for r in rows[-age:]) <
-                       mean(r["volume"] for r in rows[-20:]),
+        "pullback": 1 <= age <= preset.max_age,
+        "contraction": not preset.require_contraction or (
+            age > 0 and mean(r["volume"] for r in rows[-age:]) <
+            mean(r["volume"] for r in rows[-20:])
+        ),
     }
     return ema, atr, peak, [k for k, ok in checks.items() if not ok]
 
 
 def run_reclaim(bars, daily, qqq, start, interval="5m", initial_capital=100000,
-                commission_pct=0, slippage_pct=0, risk_pct=.25, min_rvol=1.3,
-                stop_buffer=.05, tick=.01):
+                commission_pct=0, slippage_pct=0, risk_pct=.25, min_rvol=None,
+                stop_buffer=.05, tick=.01, variant="baseline", allow_sparse=False):
     """start is the first execution timestamp. Earlier bars warm up same-slot volume."""
+    if variant not in PRESETS:
+        raise ValueError("EMA9 variant must be baseline, balanced or relaxed")
+    preset = PRESETS[variant]
+    if min_rvol is None:
+        min_rvol = preset.min_rvol
     if interval not in ("5m", "15m"):
         raise ValueError("Select 5m or 15m for EMA9")
     if not all(isfinite(v) and v > 0 for v in (initial_capital, tick, min_rvol, risk_pct)) or risk_pct > 1:
@@ -104,10 +131,19 @@ def run_reclaim(bars, daily, qqq, start, interval="5m", initial_capital=100000,
                 slots[slot].append(b["volume"])
             continue
         prior = [r for r in daily if r["date"][:10] < day]
-        ema, atr, peak, failures = daily_setup(prior, benchmark)
-        if any(slot != 570 + i * minutes for i, (slot, _) in enumerate(group)):
+        ema, atr, peak, failures = daily_setup(prior, benchmark, preset)
+        # Historical SIP data may omit no-print intervals. Never fill a gap
+        # with a synthetic candle or extend a pending order past its deadline.
+        if allow_sparse:
+            invalid = group[0][0] != 570 or any(
+                (slot - 570) % minutes or (i and slot <= group[i-1][0])
+                for i, (slot, _) in enumerate(group)
+            )
+        else:
+            invalid = any(slot != 570 + i * minutes for i, (slot, _) in enumerate(group))
+        if invalid:
             raise ValueError(f"Incomplete {interval} session on {day}")
-        if any(len(slots[s]) < 20 for s, _ in group if s < 690):
+        if any(len(slots[s]) < 20 for s, _ in group if s < preset.cutoff):
             if tested:
                 raise ValueError(f"Missing same-slot volume history on {day}")
             skipped += 1
@@ -141,7 +177,7 @@ def run_reclaim(bars, daily, qqq, start, interval="5m", initial_capital=100000,
             had_order = pending is not None
             if pending:
                 trigger, stop, expiry = pending
-                if i > expiry or slot >= 690 or o < old_low:
+                if slot > expiry or slot >= preset.cutoff or o < old_low:
                     rejected["expired_or_invalid"] += 1
                     pending = None
                 elif h >= trigger:
@@ -150,7 +186,7 @@ def run_reclaim(bars, daily, qqq, start, interval="5m", initial_capital=100000,
                     risk = price - stop
                     unit = risk + fee * price + stop * (slip + fee * (1 - slip))
                     qty = floor(min(cash * risk_pct / 100 / unit, cash * .20 / price))
-                    if qty and 0 < risk <= price * .025 and peak >= price + 3 * risk:
+                    if qty and 0 < risk <= price * .025 and peak >= price + preset.min_room_r * risk:
                         attempts += 1
                         cost = qty * price * (1 + fee)
                         cash -= cost
@@ -187,20 +223,21 @@ def run_reclaim(bars, daily, qqq, start, interval="5m", initial_capital=100000,
                 elif p.get("tp1") == t:
                     p["stop"] = p["entry_price"]
                     mark("BE next bar", p["stop"])
-            if not (was_open or position or had_order or failures) and slot + minutes < 690 and attempts < 2:
-                if l < ema and not armed and low >= ema - .5 * atr:
+            if not (was_open or position or had_order or failures) and slot + minutes < preset.cutoff and attempts < 2:
+                if l < ema and not armed and low >= ema - preset.max_depth_atr * atr:
                     armed = True
                     mark("Flush", l)
-                if armed and low >= ema - .5 * atr and vwap is not None and c > max(o, ema, vwap) and c-l >= .7*(h-l):
-                    if baseline > 0 and v >= min_rvol * baseline:
+                if armed and low >= ema - preset.max_depth_atr * atr and c > max(o, ema) and c-l >= .7*(h-l):
+                    vwap_ok = not preset.require_vwap or (vwap is not None and c > vwap)
+                    if vwap_ok and baseline > 0 and v >= min_rvol * baseline:
                         trigger = (floor(h / tick + 1e-8) + 1) * tick
                         stop = floor((low - stop_buffer * atr) / tick + 1e-8) * tick
-                        pending = trigger, stop, i+3
+                        pending = trigger, stop, slot + 3 * minutes
                         armed = False
                         mark("Reclaim", trigger, rvol=round(v / baseline, 2), stop=stop)
                         level("Resistance", "#64748b", t, group[min(i+3,len(group)-1)][1]["time"], peak)
                     else:
-                        rejected["volume"] += 1
+                        rejected["volume" if vwap_ok else "vwap"] += 1
             equity = cash + (position["left"] * c if position else 0)
             high_water = max(high_water, equity)
             drawdown = max(drawdown, 1 - equity / high_water)
@@ -219,7 +256,7 @@ def run_reclaim(bars, daily, qqq, start, interval="5m", initial_capital=100000,
             level(f"T{k}", "#14b8a6", a, p.get(f"tp{k}", z), p["entry_price"]+(k+1)*p["risk"])
     closed = [p for p in trades if not p["left"]]
     total = round((equity / initial_capital - 1)*100, 4)
-    stats = dict(total_trades=len(closed), open_trades=int(position is not None),
+    stats = dict(variant=variant, min_rvol=min_rvol, total_trades=len(closed), open_trades=int(position is not None),
                  total_pnl_pct=total, total_return_pct=total, final_equity=round(equity, 2),
                  buy_and_hold_pct=round((c / first - 1)*100, 3),
                  win_rate_pct=round(100*sum(p["net"] > 0 for p in closed)/max(1,len(closed)), 2),

@@ -1044,14 +1044,15 @@ async def api_reclaim(symbol: str, timeframe: str = "5m", period: str = "5d",
                       source: str = "yahoo", trading_window: str = "regular market",
                       start_date: str = None, end_date: str = None, data_revision: str = None,
                       snapshot_id: str = None, initial_capital: float = 100000,
-                      risk_pct: float = .25, min_rvol: float = 1.3, stop_buffer: float = .05,
+                      risk_pct: float = .25, min_rvol: float = None, stop_buffer: float = .05,
+                      variant: str = "baseline",
                       commission_pct: float = 0, slippage_pct: float = 0):
     from tradingview_mcp.core.services.reclaim_history import backtest_reclaim
     if source != "yahoo" or trading_window != "regular market" or snapshot_id:
         raise ValueError("EMA9 requires a regular-session Yahoo equity chart without a legacy snapshot")
     validate_backtest_window(start_date, end_date)
     return backtest_reclaim(symbol, timeframe, period, start_date, end_date, data_revision,
-                            initial_capital=initial_capital, risk_pct=risk_pct, min_rvol=min_rvol,
+                            variant=variant, initial_capital=initial_capital, risk_pct=risk_pct, min_rvol=min_rvol,
                             stop_buffer=stop_buffer, commission_pct=commission_pct,
                             slippage_pct=slippage_pct)
 

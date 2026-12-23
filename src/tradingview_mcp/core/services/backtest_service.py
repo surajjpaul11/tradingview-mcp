@@ -882,16 +882,19 @@ def run_backtest(
     interval: str = "1d",
     include_trade_log: bool = False,
     include_equity_curve: bool = False,
+    variant: str = "baseline",
 ) -> dict:
     strategy = strategy.lower().strip()
     period   = period.lower().strip()
     interval = interval.lower().strip()
 
+    if strategy != "ema9_pullback_reclaim" and variant != "baseline":
+        return {"error": "EMA9 variants require ema9_pullback_reclaim"}
     if strategy == "ema9_pullback_reclaim":
         from .reclaim_history import backtest_reclaim
         from .market_data_store import MarketDataUnavailable
         try:
-            run = backtest_reclaim(symbol, interval, period, initial_capital=initial_capital,
+            run = backtest_reclaim(symbol, interval, period, variant=variant, initial_capital=initial_capital,
                                    commission_pct=commission_pct, slippage_pct=slippage_pct)
         except (ValueError, MarketDataUnavailable) as exc:
             return {"error": str(exc)}

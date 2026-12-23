@@ -711,3 +711,17 @@ MCP tool `backtest_strategy` accepts `strategy="ema9_pullback_reclaim"`, `interv
 The daily screen uses 252 prior sessions, price above $10, $30M average dollar volume, rising 21 EMA with 9 > 21 > 50, 20-session return above 15% and QQQ, within 20% of the annual high, and 1–5 quieter days after a 20-session high. A flush up to half an ATR under yesterday's EMA9 must recover above it and VWAP with a green upper-30% close and 1.3× the previous 20 same-slot mean volume. A buy stop one cent above the high lasts three bars before 11:30 ET. Require 3R room, risk distance ≤2.5%, 0.25% equity risk and 20% exposure cap. Stop below the known session low by 0.05 ATR. Take quarters at 2R and 3R, move to entry after the 2R bar, and sell the balance next open after a daily close below EMA9. Two filled attempts per session. Open equity is marked to market. Closed trade count excludes partial fills and open positions.
 
 Yahoo's short intraday retention can reduce the usable portion of 1M after warm-up. Missing warm-up sessions are reported. Costs, gaps, ambiguous bars and earnings can materially affect results. No earnings filter or portfolio risk controls. JSON export records the result, not an immutable provider snapshot. Pine is a reference for regular-session charts using TradingView's broker emulator. Same-bar fills, gaps, partial exits and timestamps can differ from the Python ledger.
+
+### EMA9 presets
+
+In Charts select **EMA9 preset**, pass `variant` to the MCP backtest tool or reclaim endpoint, or run `python strategies/ema9_pullback_reclaim_strategy.py NVDA --variant balanced --interval 15m --period 5d`. The default is baseline. Changing the preset resets the relative volume threshold. A subsequent explicit minimum RVOL overrides it.
+
+| Preset | 20-day gain above | Sessions from peak | Max dip in ATR | RVOL | Minimum room | Cutoff (ET) | Contraction | Above VWAP |
+|---|---:|---:|---:|---:|---:|---|---|---|
+| baseline | 15% | 1–5 | 0.50 | 1.30 | 3R | 11:30 | Required | Required |
+| balanced | 8% | 1–8 | 0.75 | 1.10 | 2.5R | 13:00 | Optional | Required |
+| relaxed | 5% | 1–10 | 1.00 | 1.00 | 2R | 15:00 | Optional | Optional |
+
+Cutoffs are exclusive. All presets retain QQQ relative strength, trend, price, liquidity, proximity to the yearly high, stop placement, sizing and exit rules. Minimum room screens the entry against prior resistance. Targets remain at 2R and 3R.
+
+For offline research, `run_reclaim(..., allow_sparse=True)` accepts missing intervals when the session open exists and subsequent bars are strictly ordered and aligned. The order expires after three clock intervals even across gaps. No prices or volume are invented. Same-slot RVOL uses the last 20 observed values. Missing bars can hide intrabar stops. Production chart and MCP requests keep strict validation.

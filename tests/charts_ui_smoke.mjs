@@ -66,6 +66,11 @@ try{
   assert.equal(await equityPane.locator('.lightweight-chart').getAttribute('data-overlay-count'),'1');
   await equityPane.locator('.reclaim-review button').click();
   assert.match(await equityPane.locator('.signal-detail').innerText(),/BUY.*100 shares/);
+  for(const [variant,volume] of [['balanced','1.1'],['relaxed','1'],['baseline','1.3']]){
+    const changed=page.waitForRequest(req=>req.url().includes('/api/backtests/reclaim?')&&new URL(req.url()).searchParams.get('variant')===variant);
+    await page.getByLabel('EMA9 preset').selectOption(variant);
+    assert.equal(new URL((await changed).url()).searchParams.get('min_rvol'),volume);
+  }
   assert.deepEqual(errors,[]);
   console.log('EMA9 strategy controls, overlays, markers and trade review passed');
   }else{

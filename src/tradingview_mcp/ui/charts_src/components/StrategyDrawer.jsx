@@ -2,9 +2,14 @@ import { useState } from 'react';
 import { DEFAULT_STRATEGY } from '../layouts.js';
 import { RANGES } from '../timeframes.js';
 const STRATEGIES=['sloped_lines','enhanced_channel','ema9_pullback_reclaim'];
+const RECLAIM_PRESETS={
+  baseline:{volume:1.3,summary:'15% momentum · 5 days · 0.5 ATR · 3R · 11:30 ET · VWAP and volume contraction'},
+  balanced:{volume:1.1,summary:'8% momentum · 8 days · 0.75 ATR · 2.5R · 13:00 ET · VWAP required'},
+  relaxed:{volume:1,summary:'5% momentum · 10 days · 1 ATR · 2R · 15:00 ET · VWAP optional'},
+};
 const STRATEGY_PRESETS={
   ema9_pullback_reclaim:{resolution:'5m',range:'1W',parameters:{
-    initial_capital:100000,risk_pct:0.25,min_rvol:1.3,stop_buffer:0.05,commission_pct:0,slippage_pct:0,
+    variant:'baseline',initial_capital:100000,risk_pct:0.25,min_rvol:1.3,stop_buffer:0.05,commission_pct:0,slippage_pct:0,
   }},
   sloped_lines:{resolution:'1h',range:'1M',parameters:{line_angle:0,pivot_lookback:5,anchor_source:'confirmed_pivots'}},
   enhanced_channel:{resolution:'1d',range:'1Y',parameters:{}},
@@ -22,18 +27,23 @@ const SLOPED_FIELDS=[
 function label(value){if(value==='ema9_pullback_reclaim')return '9 EMA Pullback Reclaim';return String(value).replaceAll('_',' ');}
 export default function StrategyDrawer({pane,symbol,onChange,onClose}){
   const [message,setMessage]=useState('');
+  const variant=pane.strategy.parameters.variant||'baseline';
   const patchStrategy=(patch)=>onChange({strategy:{...pane.strategy,...patch}});
   const patchParam=(key,value)=>patchStrategy({parameters:{...pane.strategy.parameters,[key]:value}});
   const applyStrategy=(name,enabled=true)=>{
     const preset=STRATEGY_PRESETS[name]||{};
     const previous=pane.strategy.parameters;
-    const base=name==='ema9_pullback_reclaim'?{}:previous.min_rvol!=null?DEFAULT_STRATEGY.parameters:previous;
+    const reclaim=name==='ema9_pullback_reclaim';
+    const base=previous.min_rvol!=null?DEFAULT_STRATEGY.parameters:previous;
+    const parameters=reclaim
+      ? {...preset.parameters,...(previous.min_rvol!=null?previous:{})}
+      : {...base,...preset.parameters};
     onChange({
       backtestWindow:null,
       ...(name==='ema9_pullback_reclaim'?{tradingWindow:'regular market'}:{}),
       resolution:preset.resolution||pane.resolution,
       range:preset.range||pane.range,
-      strategy:{...pane.strategy,name,enabled,parameters:{...base,...preset.parameters}},
+      strategy:{...pane.strategy,name,enabled,parameters},
     });
     if(enabled)setMessage(`Applied ${label(name)} with ${preset.resolution} candles and a ${preset.range} timeline.`);
   };
@@ -66,8 +76,19 @@ export default function StrategyDrawer({pane,symbol,onChange,onClose}){
       {pane.strategy.name!=='ema9_pullback_reclaim'&&<button type="button" onClick={loadBest}>★ Saved Best</button>}
     </div>
     {pane.strategy.name==='ema9_pullback_reclaim'&&<>
-      <p className="drawer-message">US stocks · regular session · 5m or 15m. Blue daily EMA9, purple session VWAP. Entry from 9:35 to 11:30 ET. Simulated fills only.</p>
+      <p className="drawer-message">US stocks · regular session · 5m or 15m. Blue daily EMA9, purple session VWAP. Simulated fills only.</p>
       <div className="strategy-fields">
+        <label><span>EMA9 preset</span>
+          <select value={variant} onChange={e=>{
+            const name=e.target.value;
+            patchStrategy({parameters:{...pane.strategy.parameters,variant:name,min_rvol:RECLAIM_PRESETS[name].volume}});
+          }}>
+            <option value="baseline">Baseline</option>
+            <option value="balanced">Balanced</option>
+            <option value="relaxed">Relaxed</option>
+          </select>
+        </label>
+        <p className="drawer-message">{RECLAIM_PRESETS[variant]?.summary}</p>
         {Object.entries({initial_capital:'Capital ($)',risk_pct:'Risk (%)',min_rvol:'Min relative volume',stop_buffer:'Stop buffer (ATR)',commission_pct:'Commission (%)',slippage_pct:'Slippage (%)'}).map(([key,title])=>
           <label key={key}><span>{title}</span><input type="number" min="0" step="any"
             value={pane.strategy.parameters[key]??STRATEGY_PRESETS.ema9_pullback_reclaim.parameters[key]}

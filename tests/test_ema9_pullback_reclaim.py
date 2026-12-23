@@ -127,3 +127,42 @@ class ReclaimTests(TestCase):
         self.assertEqual(result["trades"][0]["exit_reason"], "EMA exit")
         self.assertEqual(result["events"][2]["time"], start+300)
         self.assertEqual(result["stats"]["final_equity"], result["equity_curve"][-1]["equity"])
+
+    def test_presets_and_explicit_volume_override(self):
+        def modest_volume(bars):
+            bars[-5]["volume"] = 115
+
+        self.assertEqual(self.simulate(modify=modest_volume)["trades"], [])
+        for variant in ("balanced", "relaxed"):
+            result = self.simulate(variant=variant, modify=modest_volume)
+            self.assertEqual(result["stats"]["variant"], variant)
+            self.assertEqual(result["stats"]["total_trades"], 1)
+            self.assertFalse(self.simulate(variant=variant, modify=modest_volume, min_rvol=1.3)["trades"])
+        with self.assertRaisesRegex(ValueError, "variant"):
+            self.simulate(variant="typo")
+
+    def test_preset_daily_momentum_age_and_contraction(self):
+        rows = [dict(date=str(i), close=80 + max(0, i-230)*.4, high=90,
+                     low=79, volume=1e6) for i in range(252)]
+        benchmark = {"251": 400, "231": 400}
+        rows[-8]["high"] = 95
+        self.assertEqual(set(engine.daily_setup(rows, benchmark)[-1]),
+                         {"momentum", "pullback", "contraction"})
+        self.assertEqual(engine.daily_setup(rows, benchmark, engine.PRESETS["balanced"])[-1], [])
+        rows[-10]["high"] = 96
+        self.assertEqual(engine.daily_setup(rows, benchmark, engine.PRESETS["balanced"])[-1], ["pullback"])
+        self.assertEqual(engine.daily_setup(rows, benchmark, engine.PRESETS["relaxed"])[-1], [])
+
+    def test_sparse_bars_expire_by_clock(self):
+        def missing(bars):
+            for bar in bars[:-5]:
+                bar["time"] += 20*60
+            for bar in bars[-4:-1]:
+                bar["time"] += 20*60
+            for i in range(20):
+                bars.insert(i*5, dict(bars[i*5], time=bars[i*5]["time"]-20*60))
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            self.simulate(modify=missing)
+        result = self.simulate(modify=missing, allow_sparse=True)
+        self.assertFalse(result["trades"])
+        self.assertEqual(result["stats"]["rejections"]["expired_or_invalid"], 1)

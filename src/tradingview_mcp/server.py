@@ -2993,6 +2993,7 @@ def backtest_strategy(
     interval: str = "1d",
     include_trade_log: bool = False,
     include_equity_curve: bool = False,
+    variant: str = "baseline",
 ) -> dict:
     """Backtest a trading strategy on historical data with institutional-grade metrics.
 
@@ -3019,6 +3020,7 @@ def backtest_strategy(
         commission_pct:       Per-trade commission % (default: 0.1%)
         slippage_pct:         Per-trade slippage % (default: 0.05%)
         interval:             Timeframe: '1d' (daily, default) or '1h' (hourly)
+        variant:              EMA9 only: baseline, balanced or relaxed.
         include_trade_log:    Include full per-trade log with entry/exit/P&L detail (default: False)
         include_equity_curve: Include equity curve data points for charting (default: False)
 
@@ -3030,7 +3032,7 @@ def backtest_strategy(
     return run_backtest(
         symbol, strategy, period, initial_capital,
         commission_pct, slippage_pct, interval,
-        include_trade_log, include_equity_curve,
+        include_trade_log, include_equity_curve, variant=variant,
     )
 
 

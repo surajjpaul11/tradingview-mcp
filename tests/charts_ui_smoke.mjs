@@ -42,6 +42,33 @@ try{
   await page.goto(`${dashboard.url}/charts`,{waitUntil:'networkidle'});
   await page.waitForFunction(()=>Number(document.querySelector('.lightweight-chart')?.dataset.candleCount)>=4);
   assert.equal(await page.locator('.chart-widget').count(),1);assert.ok(await page.locator('canvas').count()>0);
+  if(process.env.EMA9_SMOKE){
+  await page.route('**/api/backtests/reclaim?**',route=>route.fulfill({json:{
+    stats:{total_pnl_pct:1.25,total_trades:1,tested_sessions:5,open_trades:0,skipped_sessions:0,rejections:{trend:1}},
+    events:[{time:60,kind:'BUY',quantity:100,price:10},{time:120,kind:'T1',price:11},{time:120,kind:'T2',price:12}],
+    trades:[{id:1,begin:60,end:120,created_at:'1970-01-01',quantity:100,r:2,pnl_usd:125,exit_reason:'STOP'}],
+    overlays:[{color:'#3b82f6',points:[{time:60,value:10},{time:180,value:10}]}],
+  }}));
+  const equityPane=page.locator('.chart-widget').first();
+  const field=equityPane.getByRole('combobox',{name:'Symbol'});
+  await field.fill('AAPL');
+  await equityPane.getByRole('option',{name:/AAPL/}).click();
+  await equityPane.getByRole('button',{name:'Strategy',exact:true}).click();
+  const reclaimRequest=page.waitForRequest(req=>req.url().includes('/api/backtests/reclaim?'));
+  await page.locator('.strategy-drawer select').filter({has:page.locator('option[value="ema9_pullback_reclaim"]')}).selectOption('ema9_pullback_reclaim');
+  await page.getByRole('checkbox',{name:'Show strategy'}).check();
+  const params=new URL((await reclaimRequest).url()).searchParams;
+  assert.equal(params.get('timeframe'),'5m');
+  assert.equal(params.get('trading_window'),'regular market');
+  assert.equal(params.get('risk_pct'),'0.25');
+  await equityPane.locator('.reclaim-review summary').click();
+  assert.equal(await equityPane.locator('.lightweight-chart').getAttribute('data-marker-count'),'3');
+  assert.equal(await equityPane.locator('.lightweight-chart').getAttribute('data-overlay-count'),'1');
+  await equityPane.locator('.reclaim-review button').click();
+  assert.match(await equityPane.locator('.signal-detail').innerText(),/BUY.*100 shares/);
+  assert.deepEqual(errors,[]);
+  console.log('EMA9 strategy controls, overlays, markers and trade review passed');
+  }else{
   await page.getByTitle('Fair Value Gaps').click();await page.getByTitle('Volume Profile (visible range)').click();
   assert.equal(await page.getByTitle('Fair Value Gaps').getAttribute('aria-pressed'),'true');
   const firstChartBody=page.locator('.chart-widget').first().locator('.chart-widget__body');
@@ -237,4 +264,5 @@ try{
   await page.waitForTimeout(100);assert.equal(await drawingPixels('line'),0,'clear must remove the rendered line');
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({passed:true,panes:2,liveCandles:4,strategyMarkers:2,overlays:1,drawingPreviews:true,drawingPersistence:true,drawingCancellation:true,drawingClear:true,drawingDeletion:true}));
+  }
 }finally{await browser.close();dashboard.child.kill('SIGTERM');}

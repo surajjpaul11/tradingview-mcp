@@ -566,3 +566,10 @@
 .trendline-feedback__anchors { color:#bfdbfe; }
 .trendline-feedback__note { white-space:pre-wrap; overflow-wrap:anywhere; }
 .trendline-feedback [role=alert] { color:#fbbf24; }
+.reclaim-review {
+  position:absolute; top:8px; right:78px; z-index:3; max-width:70%;
+  padding:6px 9px; background:var(--color-surface); border:1px solid var(--color-border);
+  border-radius:5px; font-size:11px; max-height:55%; overflow:auto; line-height:1.6;
+}
+.reclaim-review summary {cursor:pointer}
+.reclaim-review button {display:block; color:var(--color-text); background:transparent; cursor:pointer; border:0; padding:4px 0}

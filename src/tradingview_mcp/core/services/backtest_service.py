@@ -887,6 +887,23 @@ def run_backtest(
     period   = period.lower().strip()
     interval = interval.lower().strip()
 
+    if strategy == "ema9_pullback_reclaim":
+        from .reclaim_history import backtest_reclaim
+        from .market_data_store import MarketDataUnavailable
+        try:
+            run = backtest_reclaim(symbol, interval, period, initial_capital=initial_capital,
+                                   commission_pct=commission_pct, slippage_pct=slippage_pct)
+        except (ValueError, MarketDataUnavailable) as exc:
+            return {"error": str(exc)}
+        report = dict(symbol=symbol, strategy=strategy, interval=interval, period=period,
+                      initial_capital=initial_capital, recent_trades=run["trades"][-5:],
+                      **run["stats"])
+        if include_trade_log:
+            report.update(trade_log=run["trades"], events=run["events"])
+        if include_equity_curve:
+            report["equity_curve"] = run["equity_curve"]
+        return report
+
     if strategy not in _STRATEGY_MAP:
         return {"error": f"Unknown strategy '{strategy}'. Choose: {', '.join(_STRATEGY_MAP)}"}
     if period not in _VALID_PERIODS:

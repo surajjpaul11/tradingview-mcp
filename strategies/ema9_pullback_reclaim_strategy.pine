@@ -1,0 +1,84 @@
+//@version=6
+strategy("9 EMA Pullback Reclaim • reference", overlay=true, initial_capital=100000, pyramiding=0)
+// Use regular-session US equities. TradingView's broker emulator controls fills.
+if not timeframe.isminutes or (timeframe.multiplier != 5 and timeframe.multiplier != 15)
+    runtime.error("Select a regular-session 5 or 15 minute chart")
+riskPct = input.float(0.25, "Risk %", minval=0.01, maxval=1)
+minVolume = input.float(1.3, "Slot volume multiple", minval=0.1)
+buffer = input.float(0.05, "ATR buffer", minval=0)
+daily() =>
+    fast = ta.ema(close, 9)
+    mid = ta.ema(close, 21)
+    slow = ta.ema(close, 50)
+    age = -ta.highestbars(high, 20)
+    contraction = ta.sma(volume, math.max(nz(age), 1)) < ta.sma(volume, 20)
+    liquid = ta.sma(volume * close, 20) > 30000000
+    nearHigh = close >= ta.highest(high, 252) * 0.8
+    resistance = ta.highest(high, 20)
+    eligible = close > 10 and liquid and nearHigh and fast > mid and mid > slow and mid > mid[5] and age >= 1 and age <= 5 and contraction
+    [fast[1], ta.atr(14)[1], resistance[1], eligible[1], close[1]/close[21]-1, close[1]]
+[ema, atr, peak, eligible, change20, prev] = request.security(syminfo.tickerid, "D", daily(), lookahead=barmerge.lookahead_on)
+benchmark = request.security("NASDAQ:QQQ", "D", close[1]/close[21]-1, lookahead=barmerge.lookahead_on)
+vw = ta.vwap(hlc3)
+plot(ema, "Previous daily EMA9", color.blue, style=plot.style_stepline)
+plot(vw, "VWAP", color.purple)
+var slots = matrix.new<float>(78, 20, na)
+var indices = array.new_int(78, 0)
+var float sessionLow = na
+var float stop = na
+var float trigger = na
+var int expires = na
+var int attempts = 0
+var bool armed = false
+var bool atBE = false
+var int shares = 0
+minuteOfDay = hour * 60 + minute
+if session.isfirstbar_regular
+    sessionLow := low
+    attempts := 0
+    armed := false
+    expires := na
+    strategy.cancel("Long")
+if session.ismarket
+    slot = int((minuteOfDay - 570) / timeframe.multiplier)
+    idx = indices.get(slot)
+    baseline = slots.get(slot, idx)
+    normal = array.avg(slots.row(slot))
+    slots.set(slot, idx, volume)
+    indices.set(slot, (idx+1)%20)
+    newLow = low < sessionLow
+    sessionLow := math.min(nz(sessionLow,low),low)
+    if strategy.position_size > 0 and strategy.position_size[1] == 0
+        attempts += 1
+        expires := na
+    if not na(expires) and (bar_index >= expires or newLow or minuteOfDay + timeframe.multiplier >= 690)
+        strategy.cancel("Long")
+        expires := na
+    if strategy.position_size == 0 and na(expires) and attempts < 2 and minuteOfDay + timeframe.multiplier < 690
+        armed := armed or low < ema
+        reclaim = close > math.max(ema, math.max(open,vw)) and close-low >= (high-low)*0.7
+        if eligible and change20 > math.max(0.15,benchmark) and armed and reclaim and sessionLow >= ema-0.5*atr and not na(baseline) and normal > 0 and volume >= minVolume*normal
+            trigger := high + syminfo.mintick
+            stop := math.floor((sessionLow-buffer*atr)/syminfo.mintick)*syminfo.mintick
+            risk = trigger-stop
+            shares := int(math.min(strategy.equity*riskPct/100/risk, strategy.equity*0.2/trigger))
+            if shares > 0 and risk > 0 and risk <= 0.025*trigger and peak >= trigger+3*risk
+                strategy.entry("Long", strategy.long, qty=shares, stop=trigger)
+                strategy.exit("Guard", "Long", stop=stop)
+                expires := bar_index+3
+                armed := false
+                atBE := false
+    if strategy.position_size > 0
+        strategy.cancel("Guard")
+        entry = strategy.position_avg_price
+        r = entry-stop
+        part = int(shares/4)
+        atBE := atBE or high >= entry+2*r
+        active = atBE ? entry : stop
+        if part > 0 and strategy.position_size == shares
+            strategy.exit("T1", "Long", qty=part, limit=entry+2*r, stop=active)
+        if part > 0 and strategy.position_size > shares-2*part
+            strategy.exit("T2", "Long", qty=part, limit=entry+3*r, stop=active)
+        strategy.exit("Runner", "Long", qty=shares-2*part, stop=active)
+        if session.islastbar_regular and close < ema
+            strategy.close("Long")

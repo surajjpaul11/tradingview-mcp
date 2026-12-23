@@ -695,3 +695,19 @@ comparing six preselected tracking profiles. It records net returns, trade costs
 daily-close drawdowns and turnover; reports are in `reports/adaptive_line_comparison.*`.
 Earlier periods are robustness checks using the same preset parameters, not
 independent prospective validation. Existing Saved Best records are not updated.
+
+## 9 EMA Pullback Reclaim — US equity research
+
+In Charts choose a Yahoo US stock, open Strategy, select **9 EMA Pullback Reclaim** and enable **Show strategy**. Start with 1W and switch between 5m and 15m. Open **Review** to inspect daily rejection counts and jump to a trade. Click an event candle for fill details. Daily EMA9 is blue, session VWAP purple, original stop red, breakeven orange and targets teal. The strategy uses regular hours and no broker orders.
+
+Run the shared implementation from the repository root:
+
+```sh
+python strategies/ema9_pullback_reclaim_strategy.py NVDA --interval 5m --period 5d --output run.json
+```
+
+MCP tool `backtest_strategy` accepts `strategy="ema9_pullback_reclaim"`, `interval="15m"`, `period="5d"`. Set capital and percentage costs explicitly for comparisons. The CLI and Charts default to $100,000 and zero costs. MCP retains its existing defaults. The dedicated GET /api/backtests/reclaim returns stats, trades, events, equity_curve, overlays and input revisions. Generic compare and walk-forward runners do not support this multi-series strategy.
+
+The daily screen uses 252 prior sessions, price above $10, $30M average dollar volume, rising 21 EMA with 9 > 21 > 50, 20-session return above 15% and QQQ, within 20% of the annual high, and 1–5 quieter days after a 20-session high. A flush up to half an ATR under yesterday's EMA9 must recover above it and VWAP with a green upper-30% close and 1.3× the previous 20 same-slot mean volume. A buy stop one cent above the high lasts three bars before 11:30 ET. Require 3R room, risk distance ≤2.5%, 0.25% equity risk and 20% exposure cap. Stop below the known session low by 0.05 ATR. Take quarters at 2R and 3R, move to entry after the 2R bar, and sell the balance next open after a daily close below EMA9. Two filled attempts per session. Open equity is marked to market. Closed trade count excludes partial fills and open positions.
+
+Yahoo's short intraday retention can reduce the usable portion of 1M after warm-up. Missing warm-up sessions are reported. Costs, gaps, ambiguous bars and earnings can materially affect results. No earnings filter or portfolio risk controls. JSON export records the result, not an immutable provider snapshot. Pine is a reference for regular-session charts using TradingView's broker emulator. Same-bar fills, gaps, partial exits and timestamps can differ from the Python ledger.

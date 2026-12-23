@@ -3000,6 +3000,7 @@ def backtest_strategy(
         symbol:               Yahoo Finance symbol — stocks (AAPL, TSLA, NVDA), crypto (BTC-USD, ETH-USD),
                               ETFs (SPY, QQQ), indices (^GSPC, ^IXIC), Turkish (THYAO.IS)
         strategy:             Trading strategy to test:
+                                'ema9_pullback_reclaim' — US stocks, 5m or 15m, period 5d or 1mo
                                 'rsi'        — Buy oversold (RSI<30), Sell overbought (RSI>70)
                                 'bollinger'  — Buy at lower Bollinger Band, Sell at middle band
                                 'macd'       — Buy on MACD golden cross, Sell on death cross

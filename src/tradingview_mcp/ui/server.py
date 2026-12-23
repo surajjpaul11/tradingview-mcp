@@ -362,87 +362,11 @@ def validate_backtest_window(start_date=None, end_date=None):
         raise HTTPException(status_code=422, detail="Provide both start_date and end_date as YYYY-MM-DD, in chronological order") from exc
 
 
-def _download_market_candles(yf_symbol: str, timeframe: str = "1d", period: str = "1y", trading_window: str = None, start_date: str = None, end_date: str = None) -> tuple[list[dict], str, str]:
-    """
-    Fetch OHLCV candles via yfinance with automatic range clamping & resampling:
-      - 30m: max 60d
-      - 1h, 4h, 12h: max 2y
-      - 12h: resampled from 1h
-      - 1d, 5d: up to max
-    Returns (candles, actual_timeframe, actual_period)
-    """
-    import math
+def _download_market_candles(yf_symbol, timeframe="1d", period="1y", trading_window=None,
+                             start_date=None, end_date=None):
+    from tradingview_mcp.core.services.yahoo_chart_history import _download_market_candles as download
     validate_backtest_window(start_date, end_date)
-    tf = timeframe.lower().strip()
-    if tf in ("daily", "1day"):
-        tf = "1d"
-    elif tf in ("weekly", "1week"):
-        tf = "5d"
-    elif tf in ("hourly", "60m"):
-        tf = "1h"
-
-    req_period = period.lower().strip()
-    actual_period = req_period
-
-    if tf == "30m" and req_period in ("3mo", "6mo", "1y", "2y", "5y", "max"):
-        actual_period = "60d"
-    elif tf in ("1h", "4h", "12h") and req_period in ("5y", "max"):
-        actual_period = "2y"
-
-    fetch_tf = "1h" if tf in ("4h", "12h") else tf
-
-    market_config = load_market_config()
-    selected_window = normalize_trading_window(trading_window, market_config)
-    candles = []
-    try:
-        ticker = yf.Ticker(yf_symbol)
-        include_extended_hours = selected_window != "regular market"
-        if start_date:
-            # Yahoo end is exclusive; UI captured dates are inclusive.
-            exclusive_end = (calendar_date.fromisoformat(end_date) + timedelta(days=1)).isoformat()
-            df = ticker.history(start=start_date, end=exclusive_end, interval=fetch_tf, prepost=include_extended_hours, auto_adjust=True)
-        else:
-            df = ticker.history(period=actual_period, interval=fetch_tf, prepost=include_extended_hours, auto_adjust=True)
-        if df is not None and not df.empty:
-            if tf in ("4h", "12h"):
-                df = df.resample(tf).agg({
-                    "Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"
-                }).dropna()
-
-            fmt = "%Y-%m-%d %H:%M" if tf in ("30m", "1h", "4h", "12h") else "%Y-%m-%d"
-            for date, row in df.iterrows():
-                if start_date and not (start_date <= date.strftime("%Y-%m-%d") <= end_date):
-                    continue
-                if tf in ("30m", "1h", "4h", "12h"):
-                    candle_time = date.to_pydatetime() if hasattr(date, "to_pydatetime") else date
-                    if not timestamp_in_trading_window(candle_time, selected_window, market_config):
-                        continue
-                o = float(row["Open"])
-                h = float(row["High"])
-                l = float(row["Low"])
-                c = float(row["Close"])
-                v = float(row.get("Volume", 0.0))
-                if any(math.isnan(x) for x in (o, h, l, c)):
-                    continue
-                candles.append({
-                    "time": int(date.timestamp()),
-                    "exchange_timezone": str(getattr(date, "tzinfo", None) or "UTC"),
-                    "date": date.strftime(fmt),
-                    "open": round(o, 4),
-                    "high": round(h, 4),
-                    "low": round(l, 4),
-                    "close": round(c, 4),
-                    "volume": round(v, 2),
-                    "session": market_session_label(candle_time, market_config) if tf in ("30m", "1h", "4h", "12h") else "regular market",
-                })
-    except Exception:
-        raise
-
-    if not candles:
-        # yfinance raises YFRateLimitError for rate limits, so an empty frame is
-        # specific to this symbol/window and must not pause Yahoo for every symbol.
-        raise SymbolUnavailable(f"Yahoo returned no usable candles for {yf_symbol}; the symbol may not exist or the requested window has no data")
-    return candles, tf, actual_period
+    return download(yf_symbol, timeframe, period, trading_window, start_date, end_date)
 
 
 def _closed_yahoo_window(symbol, start, end):
@@ -467,7 +391,7 @@ def fetch_market_candles(yf_symbol: str, timeframe: str = "1d", period: str = "1
     validate_backtest_window(start_date, end_date)
     tf = {'daily': '1d', '1day': '1d', 'weekly': '5d', '1week': '5d', 'hourly': '1h', '60m': '1h'}.get(timeframe.lower().strip(), timeframe.lower().strip())
     actual_period = period.lower().strip()
-    if tf == '30m' and actual_period in ('3mo', '6mo', '1y', '2y', '5y', 'max'):
+    if tf in ('5m', '15m', '30m') and actual_period in ('3mo', '6mo', '1y', '2y', '5y', 'max'):
         actual_period = '60d'
     elif tf in ('1h', '4h', '12h') and actual_period in ('5y', 'max'):
         actual_period = '2y'
@@ -1112,6 +1036,24 @@ async def api_chart_candles(source: str = "yahoo", symbol: str = "SPY", timefram
         "timeframe": actual_tf, "period": actual_period,
         "trading_window": "24/7" if source.lower() == "hyperliquid" else normalize_trading_window(trading_window, load_market_config()),
     }
+
+
+@app.get("/api/backtests/reclaim")
+@history_endpoint
+async def api_reclaim(symbol: str, timeframe: str = "5m", period: str = "5d",
+                      source: str = "yahoo", trading_window: str = "regular market",
+                      start_date: str = None, end_date: str = None, data_revision: str = None,
+                      snapshot_id: str = None, initial_capital: float = 100000,
+                      risk_pct: float = .25, min_rvol: float = 1.3, stop_buffer: float = .05,
+                      commission_pct: float = 0, slippage_pct: float = 0):
+    from tradingview_mcp.core.services.reclaim_history import backtest_reclaim
+    if source != "yahoo" or trading_window != "regular market" or snapshot_id:
+        raise ValueError("EMA9 requires a regular-session Yahoo equity chart without a legacy snapshot")
+    validate_backtest_window(start_date, end_date)
+    return backtest_reclaim(symbol, timeframe, period, start_date, end_date, data_revision,
+                            initial_capital=initial_capital, risk_pct=risk_pct, min_rvol=min_rvol,
+                            stop_buffer=stop_buffer, commission_pct=commission_pct,
+                            slippage_pct=slippage_pct)
 
 
 @app.get("/api/trendlines")

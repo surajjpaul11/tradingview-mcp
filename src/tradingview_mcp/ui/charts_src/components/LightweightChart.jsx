@@ -7,6 +7,7 @@ import { useSeriesPrimitive } from '../hooks/useSeriesPrimitive.js';
 import { FairValueGapPrimitive } from '../primitives/FairValueGapPrimitive.js';
 import { VolumeProfilePrimitive } from '../primitives/VolumeProfilePrimitive.js';
 import { DrawingPrimitive } from '../primitives/DrawingPrimitive.js';
+import { reclaimMarkers } from '../reclaimMarkers.js';
 import { findResolution } from '../timeframes.js';
 import { distanceToSegment, feedbackDrawings, observedLine, pickFeedbackAnchor } from '../trendlineFeedback.js';
 
@@ -137,7 +138,7 @@ export default function LightweightChart({symbol,pane,strategyData,drawingTool,s
   useCandleFeed({chartRef,seriesRef},{symbol,resolutionId:pane.resolution,rangeId:pane.range,tradingWindow:pane.tradingWindow||'regular market',backtestWindow:pane.backtestWindow,imported},onStatusChange,onCandles);
   useSeriesPrimitive(seriesRef,pane.indicators.fvg,FairValueGapPrimitive);
   useSeriesPrimitive(seriesRef,pane.indicators.volumeProfile,VolumeProfilePrimitive);
-  const markerBundle=useMemo(()=>markerData(strategyData.trades||[],candles),[strategyData.trades,candles]);
+  const markerBundle=useMemo(()=>strategyData.events?reclaimMarkers(strategyData.events,candles):markerData(strategyData.trades||[],candles),[strategyData.events,strategyData.trades,candles]);
   useEffect(()=>{markerRef.current?.setMarkers(markerBundle.markers);},[markerBundle.markers]);
   useEffect(()=>{
     const chart=chartRef.current;if(!chart)return;overlayRef.current.forEach((series)=>{try{chart.removeSeries(series);}catch{}});overlayRef.current=[];
@@ -145,7 +146,7 @@ export default function LightweightChart({symbol,pane,strategyData,drawingTool,s
     const actual=feedbackItem?.actual??feedbackSelection;
     overlays.forEach((overlay)=>{
       if(actual && exactLine(overlay,actual))return;
-      const points=linePoints(overlay,candles); if(points.length<2)return;
+      const points=strategyData.events?overlay.points.filter((point,i,all)=>!i||point.time>all[i-1].time):linePoints(overlay,candles); if(points.length<2)return;
       const showLabel=Boolean(pane.strategy.parameters.trendline_labels&&overlay.status==='active');
       const color=overlay.status==='superseded'?(overlay.type==='support'?'rgba(59,130,246,.3)':'rgba(16,185,129,.3)'):(overlay.color||(overlay.type==='support'?'#3b82f6':'#10b981'));
       const activation=overlay.adaptive?Number(overlay.activation_time):null;
@@ -156,11 +157,25 @@ export default function LightweightChart({symbol,pane,strategyData,drawingTool,s
         series.setData(segment.points);overlayRef.current.push(series);
       });
     });
-  },[strategyData.trendlines,strategyData.channels,candles,pane.strategy.parameters.trendline_labels,feedbackItem?.actual,feedbackSelection]);
+  },[strategyData.events,strategyData.trendlines,strategyData.channels,candles,pane.strategy.parameters.trendline_labels,feedbackItem?.actual,feedbackSelection]);
   const feedbackOverlay=useMemo(()=>feedbackDrawings(feedbackItem,candles,feedbackSelection),[feedbackItem,candles,feedbackSelection]);
   useEffect(()=>{
     drawingPrimitiveRef.current?.update({drawings:[...(imported?[]:pane.drawings||[]),...feedbackOverlay],candles,interval:intervalRef.current,selectedId:selectedDrawingId});
   },[pane.drawings,candles,pane.resolution,feedbackOverlay,imported,selectedDrawingId]);
   const detail=selected?markerBundle.details.get(selected.time):null;
-  return <><div ref={containerRef} className="lightweight-chart" data-source={symbol.source} data-symbol={symbol.id} data-candle-count={candles.length} data-marker-count={markerBundle.markers.length} data-overlay-count={(strategyData.trendlines?.length||0)+(strategyData.channels?.length||0)} data-drawing-count={pane.drawings?.length||0} data-selected-drawing-id={selectedDrawingId||''} data-drawing-preview-points="0" data-feedback-overlay-count={feedbackOverlay.length}/>{detail&&<button type="button" className="signal-detail" onClick={()=>setSelected(null)}><b>{detail.kind}</b> {detail.price?`$${Number(detail.price).toFixed(2)}`:''} {detail.reason||''} {detail.quantity!=null?`· ${Number(detail.quantity).toFixed(6)} shares`:''} {detail.balance!=null?`· balance $${Number(detail.balance).toFixed(2)}`:''} {detail.pnlUsd!=null?`· P&L $${Number(detail.pnlUsd).toFixed(2)}`:''} {detail.pnl!==undefined?`· ${Number(detail.pnl).toFixed(1)}%`:''}</button>}</>;
+  return <><div ref={containerRef} className="lightweight-chart" data-source={symbol.source} data-symbol={symbol.id} data-candle-count={candles.length} data-marker-count={markerBundle.markers.length} data-overlay-count={(strategyData.trendlines?.length||0)+(strategyData.channels?.length||0)} data-drawing-count={pane.drawings?.length||0} data-selected-drawing-id={selectedDrawingId||''} data-drawing-preview-points="0" data-feedback-overlay-count={feedbackOverlay.length}/>
+    {strategyData.events&&<div className="reclaim-review">
+      <details><summary>{strategyData.stats.tested_sessions} sessions · {strategyData.trades.length} entries · {strategyData.stats.open_trades} open · Review</summary>
+        <div>Drawdown {strategyData.stats.max_drawdown_pct}% · Mean {strategyData.stats.expectancy_r??'—'} R</div>
+        <div>Warm-up sessions excluded: {strategyData.stats.skipped_sessions}</div>
+        {Object.entries(strategyData.stats.rejections).map(([name,count])=><div key={name}>{name.replaceAll('_',' ')} · {count}</div>)}
+        {strategyData.trades.map(trade=><button key={trade.id} type="button" onClick={()=>{
+          chartRef.current?.timeScale().setVisibleRange({from:trade.begin-3600,to:trade.end+3600});
+          setSelected({time:trade.begin});
+        }}>#{trade.id} · {trade.created_at.slice(0,10)} · {trade.quantity} shares · {trade.exit_reason||'Open'} {trade.r!=null?' · '+trade.r+'R · $'+trade.pnl_usd:''}</button>)}
+      </details>
+    </div>}
+    {Array.isArray(detail)?<button type="button" className="signal-detail" onClick={()=>setSelected(null)}>
+      {detail.map((e,i)=><div key={i}>{e.kind} · ${Number(e.price).toFixed(2)} {e.quantity>0&&' · '+e.quantity+' shares'} {e.remaining!=null&&' · '+e.remaining+' left'} {e.rvol&&' · RVOL '+e.rvol+' · Stop $'+e.stop}</div>)}
+    </button>:detail&&<button type="button" className="signal-detail" onClick={()=>setSelected(null)}><b>{detail.kind}</b> {detail.price?`$${Number(detail.price).toFixed(2)}`:''} {detail.reason||''} {detail.quantity!=null?`· ${Number(detail.quantity).toFixed(6)} shares`:''} {detail.balance!=null?`· balance $${Number(detail.balance).toFixed(2)}`:''} {detail.pnlUsd!=null?`· P&L $${Number(detail.pnlUsd).toFixed(2)}`:''} {detail.pnl!==undefined?`· ${Number(detail.pnl).toFixed(1)}%`:''}</button>}</>;
 }

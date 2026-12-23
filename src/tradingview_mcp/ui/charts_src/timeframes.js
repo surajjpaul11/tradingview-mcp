@@ -2,7 +2,8 @@ const MINUTE = 60;
 const HOUR = 3600;
 export const DAY = 86400;
 export const RESOLUTIONS = [
-  { id:'1m',label:'1m',seconds:MINUTE }, { id:'30m',label:'30m',seconds:30*MINUTE },
+  { id:'1m',label:'1m',seconds:MINUTE }, { id:'5m',label:'5m',seconds:5*MINUTE },
+  { id:'15m',label:'15m',seconds:15*MINUTE }, { id:'30m',label:'30m',seconds:30*MINUTE },
   { id:'1h',label:'1h',seconds:HOUR }, { id:'2h',label:'2h',seconds:2*HOUR },
   { id:'4h',label:'4h',seconds:4*HOUR }, { id:'12h',label:'12h',seconds:12*HOUR },
   { id:'1d',label:'1D',seconds:DAY }, { id:'5d',label:'5D',seconds:5*DAY },
@@ -38,10 +39,12 @@ export function rangeLabel(source,rangeId,resolutionId){
   return days>=10*365?range.label:`${range.label} (≈${formatDays(days)})`;
 }
 const MIN_BARS=3;
-const YAHOO_LIMIT={ '1m':7, '30m':60, '1h':730, '2h':730, '4h':730, '12h':730 };
+const YAHOO_LIMIT={ '1m':7, '5m':60, '15m':60, '30m':60, '1h':730, '2h':730, '4h':730, '12h':730 };
 const fmt=(n)=>Math.round(n).toLocaleString('en-US');
 export function getAvailability(source,resolutionId,rangeId){
   const resolution=findResolution(resolutionId); const range=findRange(rangeId);
+  if(source==='yahoo' && ['5m','15m'].includes(resolutionId) && range.seconds===null)
+    return {available:false,reason:'Yahoo intraday history is limited to 60 days'};
   if(range.seconds===null) return {available:true,reason:''};
   const bars=range.seconds/resolution.seconds;
   if(bars<MIN_BARS) return {available:false,reason:`${range.label} has fewer than ${MIN_BARS} ${resolution.label} candles`};

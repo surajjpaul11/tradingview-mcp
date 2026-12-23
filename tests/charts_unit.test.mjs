@@ -212,3 +212,17 @@ test('1W means 7 days on 24/7 Hyperliquid and Max shows the retained span',async
   const {strategyQuery}=await import('../src/tradingview_mcp/ui/charts_src/hooks/useStrategyData.js');
   assert.equal(strategyQuery({id:'BTC',source:'hyperliquid'},{resolution:'1h',range:'1W',strategy:{name:'sloped_lines',parameters:{}}}).get('period'),'7d');
 });
+
+test('EMA9 markers preserve simultaneous fills and exclude missing candles', async()=>{
+  const {reclaimMarkers}=await import('../src/tradingview_mcp/ui/charts_src/reclaimMarkers.js');
+  const events=[{time:10,kind:'BUY'},{time:15,kind:'T1'},{time:15,kind:'T2'}];
+  const {markers,details}=reclaimMarkers(events,[{time:15}]);
+  assert.equal(markers.length,2);
+  assert.deepEqual(details.get(15),events.slice(1));
+  const tf=await import('../src/tradingview_mcp/ui/charts_src/timeframes.js');
+  for(const interval of ['5m','15m']){
+    assert.ok(tf.getAvailability('yahoo',interval,'1M').available);
+    assert.equal(tf.getAvailability('yahoo',interval,'3M').available,false);
+    assert.equal(tf.getAvailability('yahoo',interval,'MAX').available,false);
+  }
+});

@@ -37,11 +37,59 @@ def _wilson_interval(wins: int, count: int) -> tuple[float, float] | None:
     return round(max(0.0, center - radius) * 100, 1), round(min(1.0, center + radius) * 100, 1)
 
 
+# Only these runners have price-independent, close-confirmed entries AND exits.
+_CLOSE_SIGNALS = {"rsi", "bollinger", "macd", "ema_cross", "supertrend", "donchian"}
+
+
+def _next_open_trades(trades: list[dict], candles: list[dict]) -> list[dict]:
+    """Replay completed signal pairs without mutating the runner's signal records."""
+    following = {a["date"]: b for a, b in zip(candles, candles[1:])}
+    filled = []
+    for trade in trades:
+        if not trade.get("exit_date") or trade["exit_date"] == candles[-1]["date"]:
+            continue
+        entry = following[trade["entry_date"]]
+        exit_bar = following[trade["exit_date"]]
+        if entry["date"] >= exit_bar["date"] or any(
+            not math.isfinite(bar["open"]) or bar["open"] <= 0 for bar in (entry, exit_bar)
+        ):
+            raise ValueError("Invalid next-open fill dates or prices")
+        filled.append({**trade, "entry_date": entry["date"], "entry_price": entry["open"],
+                       "exit_date": exit_bar["date"], "exit_price": exit_bar["open"]})
+    return filled
+
+
+def _window_stats(values: list[float]) -> dict:
+    gains = sum(v for v in values if v > 0)
+    losses = -sum(v for v in values if v < 0)
+    streak = longest = 0
+    for value in values:
+        streak = streak + 1 if value < 0 else 0
+        longest = max(longest, streak)
+    return {
+        "count": len(values),
+        "win_rate_pct": round(100 * sum(v > 0 for v in values) / len(values), 1) if values else None,
+        "mean_net_pct": round(statistics.mean(values), 3) if values else None,
+        "profit_factor": round(gains / losses, 2) if losses else None,
+        "longest_loss_streak": longest if values else None,
+    }
+
+
+def _health(returns: list[float], size: int) -> dict:
+    recent = _window_stats(returns[-size:])
+    previous = _window_stats(returns[-2 * size:-size])
+    status = "limited"
+    if previous["count"] == size:
+        status = "negative" if sum(returns[-size:]) < 0 else "nonnegative"
+    return {"recent": recent, "previous": previous, "status": status}
+
+
 def _trade_evidence(trades: list[dict], latest_date: str) -> dict:
     """Summarize closed, cost-adjusted trades known before the current bar."""
     closed = [t for t in trades if t.get("exit_date") and t["exit_date"] < latest_date
               and t.get("side", "long") == "long"
               and t.get("exit_reason") != "end_of_data"]
+    closed.sort(key=lambda trade: trade["exit_date"])
     net = _apply_costs(closed, commission_pct=0.1, slippage_pct=0.05)
     returns = [t["return_pct"] for t in net]
     wins = [r for r in returns if r > 0]
@@ -49,6 +97,7 @@ def _trade_evidence(trades: list[dict], latest_date: str) -> dict:
     interval = _wilson_interval(len(wins), len(returns))
     return {
         "closed_trades": len(returns),
+        "health": {str(n): _health(returns, n) for n in (10, 20, 30, 50)},
         "profitable_trades": len(wins),
         "observed_win_rate_pct": round(len(wins) / len(returns) * 100, 1) if returns else None,
         "observed_win_rate_95pct_interval": list(interval) if interval else None,
@@ -83,7 +132,10 @@ def scan_symbol_candles(symbol: str, candles: list[dict], strategies: dict | Non
                         and t.get("side", "long") == "long"
                         and (name != "volume_price_breakout" or t.get("pending_entry"))
                         and (t.get("entry_date"), t.get("entry_price"), "long") not in prior_entries]
+            replay = name in _CLOSE_SIGNALS
+            history = _next_open_trades(all_trades, candles) if replay else all_trades
             rows.append({
+                "fill_model": "next_open" if replay else "strategy_default",
                 "symbol": symbol,
                 "strategy": name,
                 "strategy_label": _STRATEGY_LABELS.get(name, name),
@@ -93,7 +145,7 @@ def scan_symbol_candles(symbol: str, candles: list[dict], strategies: dict | Non
                 "signal_context": ({"price_gain_pct": new_buys[-1]["signal_gain_pct"],
                                     "volume_ratio": new_buys[-1]["signal_volume_ratio"]}
                                    if new_buys and name == "volume_price_breakout" else None),
-                **_trade_evidence(all_trades, latest["date"]),
+                **_trade_evidence(history, latest["date"]),
             })
         except Exception as exc:
             rows.append({"symbol": symbol, "strategy": name, "signal": "error", "error": str(exc)})

@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from tradingview_mcp.core.services.ema9_pullback_reclaim import PRESETS
 from tradingview_mcp.core.services.reclaim_history import backtest_reclaim
 
 
@@ -15,7 +16,7 @@ def main():
     parser.add_argument("--period", choices=["1d", "5d", "1mo"], default="5d")
     parser.add_argument("--initial-capital", type=float, default=100000)
     parser.add_argument("--risk-pct", type=float, default=.25)
-    parser.add_argument("--variant", choices=["baseline", "balanced", "relaxed"], default="baseline")
+    parser.add_argument("--variant", choices=tuple(PRESETS), default="baseline")
     parser.add_argument("--min-rvol", type=float, help="Override the selected preset's volume threshold")
     parser.add_argument("--stop-buffer", type=float, default=.05)
     parser.add_argument("--commission-pct", type=float, default=0)

@@ -5,6 +5,7 @@ const STRATEGIES=['sloped_lines','enhanced_channel','ema9_pullback_reclaim'];
 const RECLAIM_PRESETS={
   baseline:{volume:1.3,summary:'15% momentum · 5 days · 0.5 ATR · 3R · 11:30 ET · VWAP and volume contraction'},
   balanced:{volume:1.1,summary:'8% momentum · 8 days · 0.75 ATR · 2.5R · 13:00 ET · VWAP required'},
+  balanced_trend_rider:{volume:1.1,summary:'Balanced entry · Hold 100% with the initial stop. Exit next open after a daily close below EMA21 (orange).'},
   relaxed:{volume:1,summary:'5% momentum · 10 days · 1 ATR · 2R · 15:00 ET · VWAP optional'},
 };
 const STRATEGY_PRESETS={
@@ -85,6 +86,7 @@ export default function StrategyDrawer({pane,symbol,onChange,onClose}){
           }}>
             <option value="baseline">Baseline</option>
             <option value="balanced">Balanced</option>
+            <option value="balanced_trend_rider">Balanced Trend Rider</option>
             <option value="relaxed">Relaxed</option>
           </select>
         </label>

@@ -3020,7 +3020,7 @@ def backtest_strategy(
         commission_pct:       Per-trade commission % (default: 0.1%)
         slippage_pct:         Per-trade slippage % (default: 0.05%)
         interval:             Timeframe: '1d' (daily, default) or '1h' (hourly)
-        variant:              EMA9 only: baseline, balanced or relaxed.
+        variant:              EMA9 only: baseline, balanced, balanced_trend_rider or relaxed.
         include_trade_log:    Include full per-trade log with entry/exit/P&L detail (default: False)
         include_equity_curve: Include equity curve data points for charting (default: False)
 

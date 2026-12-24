@@ -166,3 +166,40 @@ class ReclaimTests(TestCase):
         result = self.simulate(modify=missing, allow_sparse=True)
         self.assertFalse(result["trades"])
         self.assertEqual(result["stats"]["rejections"]["expired_or_invalid"], 1)
+
+    def test_rider_keeps_all_shares_through_both_targets(self):
+        for minutes in (5, 15):
+            run = self.simulate(minutes, variant="balanced_trend_rider")
+            self.assertEqual([e["kind"] for e in run["events"]],
+                             ["Flush", "Reclaim", "BUY", "EMA21 exit"])
+            self.assertEqual(run["events"][-1]["quantity"], 147)
+            self.assertEqual(run["stats"]["final_equity"], 100514.50)
+            labels = {line["label"] for line in run["overlays"]}
+            self.assertIn("Daily EMA21", labels)
+            self.assertFalse(labels.intersection({"T1", "T2", "Breakeven"}))
+
+    def test_rider_holds_between_emas_and_exits_next_open(self):
+        bars, start = fixture()
+        bars.append(dict(bars[-1], time=bars[-1]["time"]+86400, open=102))
+        daily = [dict(date="2026-05-29", close=100)]*242 + [dict(date="2026-06-12", close=110)]*10
+        daily += [dict(date="2026-06-15", close=107), dict(date="2026-06-16", close=104)]
+        with patch.object(engine, "daily_setup", return_value=(100, 4, 108, [])):
+            def run(variant):
+                return engine.run_reclaim(bars, daily, [], start, variant=variant)
+            balanced = run("balanced")
+            rider = run("balanced_trend_rider")
+        self.assertEqual(balanced["events"][:3], rider["events"][:3])
+        self.assertEqual(balanced["events"][-1]["time"], bars[-2]["time"])
+        self.assertEqual(rider["events"][-1]["time"], bars[-1]["time"])
+        self.assertEqual(rider["events"][-1]["price"], 102)
+
+    def test_rider_original_stop_and_gap_priority(self):
+        run = self.simulate(variant="balanced_trend_rider",
+                            modify=lambda bars: bars[-2].update(low=99))
+        self.assertEqual(run["trades"][0]["exit_reason"], "EMA21 exit")
+        self.assertEqual(run["trades"][0]["stop"], 98.8)
+        gap = self.simulate(variant="balanced_trend_rider",
+                            modify=lambda bars: bars[-1].update(open=97, low=96))
+        self.assertEqual(gap["events"][-1]["kind"], "STOP")
+        self.assertEqual(gap["events"][-1]["quantity"], 147)
+        self.assertEqual(gap["events"][-1]["price"], 97)

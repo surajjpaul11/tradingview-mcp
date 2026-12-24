@@ -725,3 +725,13 @@ In Charts select **EMA9 preset**, pass `variant` to the MCP backtest tool or rec
 Cutoffs are exclusive. All presets retain QQQ relative strength, trend, price, liquidity, proximity to the yearly high, stop placement, sizing and exit rules. Minimum room screens the entry against prior resistance. Targets remain at 2R and 3R.
 
 For offline research, `run_reclaim(..., allow_sparse=True)` accepts missing intervals when the session open exists and subsequent bars are strictly ordered and aligned. The order expires after three clock intervals even across gaps. No prices or volume are invented. Same-slot RVOL uses the last 20 observed values. Missing bars can hide intrabar stops. Production chart and MCP requests keep strict validation.
+
+### Balanced Trend Rider
+
+Choose **Balanced Trend Rider** in Charts, or pass `variant="balanced_trend_rider"` via the backtest API or MCP. CLI example:
+
+```sh
+python strategies/ema9_pullback_reclaim_strategy.py NVDA --variant balanced_trend_rider --interval 15m --period 5d
+```
+
+The Balanced entry conditions and position sizing are unchanged, including the 2.5R room check. Hold all shares with the initial protective stop. There are no target sales or automatic breakeven moves. The first completed daily close strictly below its 21 EMA schedules a full exit at the next regular open. A gap through the protective stop takes priority. The orange overlay is the last completed daily 21 EMA. The blue 9 EMA remains the entry reference. A longer holding period may prevent subsequent entries because the engine allows one position per symbol.

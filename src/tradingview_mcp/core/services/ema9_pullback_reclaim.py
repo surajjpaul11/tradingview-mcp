@@ -1,6 +1,6 @@
 """Regular-session US equities. All decisions use completed candles."""
 from collections import Counter, defaultdict, deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from math import floor, isfinite
 from statistics import mean
@@ -22,11 +22,15 @@ class Preset:
     cutoff: int  # Exclusive, in exchange-local minutes since midnight.
     require_contraction: bool
     require_vwap: bool
+    exit_ema: int = 9
+    scale_out: bool = True
 
 
+BALANCED = Preset(.08, 8, .75, 1.10, 2.5, 780, False, True)
 PRESETS = {
     "baseline": Preset(.15, 5, .50, 1.30, 3.0, 690, True, True),
-    "balanced": Preset(.08, 8, .75, 1.10, 2.5, 780, False, True),
+    "balanced": BALANCED,
+    "balanced_trend_rider": replace(BALANCED, exit_ema=21, scale_out=False),
     "relaxed": Preset(.05, 10, 1.0, 1.00, 2.0, 900, False, False),
 }
 
@@ -68,7 +72,7 @@ def run_reclaim(bars, daily, qqq, start, interval="5m", initial_capital=100000,
                 stop_buffer=.05, tick=.01, variant="baseline", allow_sparse=False):
     """start is the first execution timestamp. Earlier bars warm up same-slot volume."""
     if variant not in PRESETS:
-        raise ValueError("EMA9 variant must be baseline, balanced or relaxed")
+        raise ValueError("EMA9 variant must be one of " + ", ".join(PRESETS))
     preset = PRESETS[variant]
     if min_rvol is None:
         min_rvol = preset.min_rvol
@@ -78,6 +82,7 @@ def run_reclaim(bars, daily, qqq, start, interval="5m", initial_capital=100000,
         raise ValueError("Use positive capital, tick and RVOL, and risk in (0, 1]%")
     if not all(isfinite(v) and 0 <= v < 100 for v in (commission_pct, slippage_pct, stop_buffer)):
         raise ValueError("Invalid costs or ATR buffer")
+    target_stages = (1, 2) if preset.scale_out else ()
     minutes = int(interval[:-1])
     fee, slip = commission_pct / 100, slippage_pct / 100
     benchmark = {r["date"][:10]: r["close"] for r in qqq}
@@ -155,7 +160,11 @@ def run_reclaim(bars, daily, qqq, start, interval="5m", initial_capital=100000,
         first_bar = group[0][1]["time"]
         last_bar = group[-1][1]["time"]
         level("Daily EMA9", "#3b82f6", first_bar, last_bar, ema)
-        exit_open = position and prior[-1]["close"] < calc_ema([r["close"] for r in prior], 9)[-1]
+        # Only the prior session's completed daily close can trigger an open exit.
+        trail = calc_ema([r["close"] for r in prior], preset.exit_ema)[-1]
+        if preset.exit_ema != 9:
+            level(f"Daily EMA{preset.exit_ema}", "#f59e0b", first_bar, last_bar, trail)
+        exit_open = position and prior[-1]["close"] < trail
         low, pv, vol, attempts = float("inf"), 0, 0, 0
         pending = None
         armed = False
@@ -173,7 +182,8 @@ def run_reclaim(bars, daily, qqq, start, interval="5m", initial_capital=100000,
             old_low, low = low, min(low, l)
             was_open = position is not None
             if position and i == 0 and exit_open and o > position["stop"]:
-                sell(position["left"], o * (1 - slip), "EMA exit")
+                reason = "EMA exit" if preset.exit_ema == 9 else f"EMA{preset.exit_ema} exit"
+                sell(position["left"], o * (1 - slip), reason)
             had_order = pending is not None
             if pending:
                 trigger, stop, expiry = pending
@@ -206,7 +216,7 @@ def run_reclaim(bars, daily, qqq, start, interval="5m", initial_capital=100000,
                 p["end"] = t
                 # A known opening gap takes priority over unknown intrabar ordering.
                 active_stop = p["stop"]
-                for stage in (1, 2):
+                for stage in target_stages:
                     target = p["entry_price"] + (stage + 1) * p["risk"]
                     if p["stage"] >= stage or h < target:
                         continue
@@ -252,7 +262,7 @@ def run_reclaim(bars, daily, qqq, start, interval="5m", initial_capital=100000,
         level("Stop", "#ef4444", a, p.get("tp1", z), p["initial_stop"])
         if "tp1" in p and p["stop"] == p["entry_price"]:
             level("Breakeven", "#f59e0b", p["tp1"], z, p["entry_price"])
-        for k in (1, 2):
+        for k in target_stages:
             level(f"T{k}", "#14b8a6", a, p.get(f"tp{k}", z), p["entry_price"]+(k+1)*p["risk"])
     closed = [p for p in trades if not p["left"]]
     total = round((equity / initial_capital - 1)*100, 4)

@@ -1,0 +1,87 @@
+# Checks every push to develop, then moves main up to develop only if they pass.
+#
+#   push to develop -> Python tests + basic UI check -> main = develop
+#
+# main only ever moves forward to a commit that passed. If main has commits of
+# its own that develop lacks, the last step fails instead of overwriting them.
+# Branches named ci/... run the checks too (no main update), to try changes here.
+name: Develop checks and main sync
+
+on:
+  push:
+    branches: [develop, 'ci/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: develop-to-main-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.13'
+
+      - name: Install Python dependencies
+        run: uv sync --frozen
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Dashboard script has no syntax errors
+        run: node --check src/tradingview_mcp/ui/static/app.js
+
+      - name: Python tests (offline)
+        env:
+          # Keep the tests' database writes out of the runner's home folder.
+          TRADES_DB_PATH: ${{ runner.temp }}/trades.db
+          MARKET_DATA_DB_PATH: ${{ runner.temp }}/market_data.sqlite3
+        run: uv run python -m unittest discover tests
+
+      - name: Basic UI check (offline, made-up market data)
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: npm run test:ui:basic
+
+      - name: Keep the failure screenshot
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-failure-screenshot
+          path: test-results/
+          if-no-files-found: ignore
+
+  sync-main:
+    needs: checks
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Move main up to the checked develop commit
+        run: |
+          git fetch origin main
+          if ! git merge-base --is-ancestor origin/main "$GITHUB_SHA"; then
+            echo "::error::main has commits that develop doesn't. Merge main into develop first; main was not changed."
+            exit 1
+          fi
+          # A plain push only moves main forward; it never rewrites it.
+          git push origin "$GITHUB_SHA:refs/heads/main"
+          echo "main is now at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

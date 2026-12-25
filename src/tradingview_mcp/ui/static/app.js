@@ -2841,3 +2841,5 @@ async function updateDashboard() {
     if (savedActiveTab === 'advanced') switchTab('advanced');
     loadFilters().finally(startMarketRefresh);
 })();
+
+throw new Error("probe: deliberately broken dashboard");

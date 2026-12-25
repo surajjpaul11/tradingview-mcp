@@ -9,7 +9,8 @@ limits cloud IPs. It changes nothing in the app itself.
 What it does before the app is imported:
   * replaces the dashboard's yfinance module with a fake whose
     Ticker(...).history(...) returns a fixed, seeded price series, and points
-    the backtest service's own Yahoo download at the same fake;
+    the backtest service's own Yahoo download and the Hyperliquid download at
+    the same kind of fake;
   * blocks every outbound network connection except to this machine, so any
     page that still reaches the internet fails the test instead of passing by
     luck.
@@ -65,6 +66,25 @@ def _candle_times(start: datetime, end: datetime, interval: str) -> list[datetim
     return times
 
 
+def _price_rows(symbol: str, interval: str, times: list[datetime]) -> list[tuple]:
+    """(open, high, low, close, volume) per timestamp. Same symbol, same prices on
+    every run: a gentle trend with swings and noise, so trendline and channel
+    strategies have something to draw."""
+    rng = random.Random(zlib.crc32(f"{symbol}|{interval}".encode()))
+    base = 50 + (zlib.crc32(symbol.encode()) % 400)
+    rows = []
+    for t in times:
+        days = (t - datetime(2000, 1, 1, tzinfo=timezone.utc)).total_seconds() / 86_400
+        trend = base * (1 + 0.0004 * (days % 3650))
+        swing = 0.08 * base * math.sin(days / 23.0) + 0.04 * base * math.sin(days / 7.3)
+        close = max(1.0, trend + swing + rng.gauss(0, 0.012 * base))
+        open_ = close * (1 + rng.gauss(0, 0.006))
+        high = max(open_, close) * (1 + abs(rng.gauss(0, 0.005)))
+        low = min(open_, close) * (1 - abs(rng.gauss(0, 0.005)))
+        rows.append((open_, high, low, close, float(rng.randint(500_000, 5_000_000))))
+    return rows
+
+
 class _FakeTicker:
     def __init__(self, symbol: str):
         self.symbol = symbol.upper()
@@ -82,20 +102,7 @@ class _FakeTicker:
         if not times:
             return pd.DataFrame(columns=["Open", "High", "Low", "Close", "Volume"])
 
-        # Same symbol, same prices on every run: a gentle trend with swings and
-        # noise, so trendline and channel strategies have something to draw.
-        rng = random.Random(zlib.crc32(f"{self.symbol}|{interval}".encode()))
-        base = 50 + (zlib.crc32(self.symbol.encode()) % 400)
-        rows = []
-        for t in times:
-            days = (t - datetime(2000, 1, 1, tzinfo=timezone.utc)).total_seconds() / 86_400
-            trend = base * (1 + 0.0004 * (days % 3650))
-            swing = 0.08 * base * math.sin(days / 23.0) + 0.04 * base * math.sin(days / 7.3)
-            close = max(1.0, trend + swing + rng.gauss(0, 0.012 * base))
-            open_ = close * (1 + rng.gauss(0, 0.006))
-            high = max(open_, close) * (1 + abs(rng.gauss(0, 0.005)))
-            low = min(open_, close) * (1 - abs(rng.gauss(0, 0.005)))
-            rows.append((open_, high, low, close, float(rng.randint(500_000, 5_000_000))))
+        rows = _price_rows(self.symbol, interval, times)
         index = pd.DatetimeIndex(times).tz_convert("America/New_York")
         return pd.DataFrame(rows, index=index, columns=["Open", "High", "Low", "Close", "Volume"])
 
@@ -127,6 +134,29 @@ def _fake_download_ohlcv(symbol: str, period: str, interval: str = "1d", trading
             "volume": float(row["Volume"]),
         })
     return candles
+
+
+_HL_SECONDS = {"m": 60, "h": 3600, "d": 86_400}
+
+
+def _fake_download_hyperliquid(coin: str, tf: str, period: str, range_start=None, range_end=None):
+    """Stand-in for server._download_hyperliquid_candles: 24/7 bars, newest 5000 at most."""
+    base_tf = "1d" if tf == "5d" else tf
+    step = int(base_tf[:-1]) * _HL_SECONDS[base_tf[-1]]
+    now = int(datetime.now(timezone.utc).timestamp())
+    end = min(range_end if range_end is not None else now, now)
+    begin = range_start if range_start is not None else end - 86_400
+    first = max(begin - begin % step, end - end % step - 4999 * step)
+    times = [datetime.fromtimestamp(t, timezone.utc) for t in range(first, end, step) if t >= begin]
+    candles = [
+        {"time": int(t.timestamp()), "date": t.strftime("%Y-%m-%d %H:%M"),
+         "open": o, "high": h, "low": l, "close": c, "volume": v, "session": "24/7"}
+        for t, (o, h, l, c, v) in zip(times, _price_rows(f"HL:{coin.upper()}", base_tf, times))
+    ]
+    if tf == "5d":
+        from tradingview_mcp.ui import server
+        candles = server._aggregate_candles(candles, 5 * 86_400)
+    return candles, tf, period
 
 
 def _block_outbound_network() -> None:
@@ -181,6 +211,7 @@ def main() -> None:
 
     server.yf = _FakeYFinance
     backtest_service._download_ohlcv = _fake_download_ohlcv
+    server._download_hyperliquid_candles = _fake_download_hyperliquid
     uvicorn.run(server.app, host=args.host, port=args.port, log_level="warning")
 
 

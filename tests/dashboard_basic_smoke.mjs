@@ -150,10 +150,30 @@ async function pickOtherOption(select, current, preferred) {
   return preferred.find(value => value !== current && values.includes(value)) ?? values.find(value => value !== current);
 }
 
+// The browser stays offline too: anything outside the dashboard (Google Fonts,
+// the Hyperliquid live feed) gets an empty answer instead of the real site, so
+// the result never depends on someone else's server.
+async function keepBrowserOffline(context, baseUrl) {
+  const outside = new Set();
+  await context.route(url => !url.href.startsWith(baseUrl), route => {
+    outside.add(new URL(route.request().url()).host);
+    const type = route.request().resourceType();
+    const contentType = type === 'stylesheet' ? 'text/css' : type === 'script' ? 'text/javascript' : 'text/plain';
+    return route.fulfill({ status: 200, contentType, body: '' });
+  });
+  // Live price sockets open but never send anything.
+  await context.routeWebSocket(url => !url.href.startsWith(baseUrl.replace(/^http/, 'ws')), ws => {
+    outside.add(new URL(ws.url()).host);
+  });
+  return outside;
+}
+
 const executablePath = CHROME_CANDIDATES.find(existsSync);
 const dashboard = await startOfflineDashboard();
 const browser = await chromium.launch({ ...(executablePath ? { executablePath } : {}), headless: true });
-const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+const outsideHosts = await keepBrowserOffline(context, dashboard.url);
+const page = await context.newPage();
 const problems = watchForProblems(page, dashboard.url);
 const passed = [];
 let step = 'starting';
@@ -211,6 +231,7 @@ try {
   passed.push(step);
 
   console.log(`Basic UI check passed (${passed.length} steps):\n- ${passed.join('\n- ')}`);
+  if (outsideHosts.size) console.log(`Outside sites the pages asked for (answered empty): ${[...outsideHosts].sort().join(', ')}`);
 } catch (error) {
   mkdirSync(RESULTS_DIR, { recursive: true });
   const shot = join(RESULTS_DIR, 'dashboard-basic-failure.png');

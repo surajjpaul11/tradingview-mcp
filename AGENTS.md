@@ -271,10 +271,18 @@ Architecture inspired by [DaviddTech's video](https://youtu.be/uOC9vLRipsg) show
 ```bash
 uv run python -m unittest discover tests   # offline Python tests
 npm ci && npm run test:ui                  # dashboard browser smoke test (needs Chrome or Edge; uses live Yahoo data)
+npm ci && npm run test:ui:basic            # basic UI check: offline, made-up market data (tests/ui_offline_server.py)
 ```
 
 `npm ci` is required on a fresh checkout: `.gitignore` excludes `node_modules/playwright-core/lib/`.
 The browser test fails on any browser console error.
+
+### develop → main
+
+`.github/workflows/develop-to-main.yml` runs on every push to `develop`: the offline Python tests,
+then `npm run test:ui:basic`. Only if both pass does it move `main` up to that commit. It never
+force-pushes; if `main` has commits that `develop` lacks, it stops and leaves `main` alone. Don't push
+to `main` by hand. Branches named `ci/...` run the same checks without touching `main`.
 
 ## Docker Container
 

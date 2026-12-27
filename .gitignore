@@ -235,3 +235,6 @@ scripts/fetch_nyse_tickers.py
 loops.state.json
 data/
 .claude/settings.local.json
+
+# Screenshots from failed browser tests
+test-results/

@@ -24,6 +24,32 @@ Check an item only after implementation, verification and explicit user approval
 - [ ] 19. Expose saved research to the AI copilot.
 - [ ] 20. Track shadow portfolios without orders.
 
+## Strategy Health 2 review · January 1, 2027
+
+All 20 features have initial implementations. Individual approvals remain pending. The review covered scanner health comparisons and next-open fills (`f84c79e`), then research, portfolio simulation, experiment tracking and MCP reports (`f44edb1`).
+
+Created a separate worktree for `feature/strategy-health-2` at `f44edb1`. Installed dependencies from the lockfiles with fresh downloads. The Python 3.12.13 environment (`.venv`) passed `uv pip check` for 78 packages. npm installed 25 packages and `npm ls --depth=0` passed.
+
+### Tests run today
+
+| Command | Result |
+| --- | --- |
+| `.venv/bin/python -m unittest tests.test_opportunity_service tests.test_research tests.test_portfolio_lab -q` | 16 passed. The optional LightGBM and GS Quant comparison was skipped. |
+| `npm run test:charts:unit` | 4 JavaScript and 3 Python tests passed. |
+| `node tests/opportunity_health_ui.mjs` | Passed |
+| `node tests/research_ui.mjs` | Passed |
+| `node tests/lab_ui.mjs` | Passed |
+
+The full Python suite was not run today. See [Portfolio lab](PORTFOLIO_LAB.md) for the optional validation setup.
+
+### Proposed next steps
+
+1. Sync with `origin/develop`. At review time this branch was 2 commits ahead and 79 behind. A merge preview found conflicts in `.gitignore` and `src/tradingview_mcp/ui/static/index.html`. No merge was performed.
+2. After integration, run the full suite and optional model comparison. Check next-open fills, fees, shared cash and whether later prices can affect earlier decisions.
+3. Add continuous monitoring for deteriorating strategy performance, regime changes and model drift.
+4. Record new signals and simulated fills in a persistent shadow portfolio. Compare forward results with historical expectations without placing orders.
+5. Connect the strategy improvement loop from develop and evaluate candidate changes on data held out from optimization.
+
 ## Portfolio lab · December 29, 2026
 
 Items 7–20 have first implementations and await user review. See [Portfolio lab](PORTFOLIO_LAB.md) for repro steps, assumptions and boundaries. All approvals remain pending. Research review is separate from broker authorization.
@@ -66,4 +92,6 @@ From this checkout with Python and npm dependencies installed and Chrome availab
 uv run python -m unittest discover tests
 node tests/research_ui.mjs
 node tests/opportunity_health_ui.mjs
+node tests/lab_ui.mjs
+npm run test:charts:unit
 ```

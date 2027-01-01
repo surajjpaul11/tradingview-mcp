@@ -233,3 +233,5 @@ scripts/fetch_nyse_tickers.py
 !.claude/restore_loops.py
 loops.state.json
 data/
+
+/data/research.sqlite*

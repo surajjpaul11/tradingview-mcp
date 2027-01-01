@@ -13,6 +13,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse
 import yfinance as yf
+from tradingview_mcp.ui.portfolio_api import router as lab_router
 
 # Import existing DB queries and backtesting service
 from tradingview_mcp.core.services.trade_db import get_trade_history, get_pnl_summary, _get_db_path, _get_connection, init_db
@@ -29,6 +30,7 @@ from tradingview_mcp.core.services.market_hours import (
 )
 
 app = FastAPI(title="TradingView MCP Trade Visualizer")
+app.include_router(lab_router)
 
 _yahoo_candle_cache: dict[tuple[str, str, str, str], tuple[float, tuple[list[dict], str, str]]] = {}
 _yahoo_cache_lock = threading.Lock()
@@ -142,6 +144,17 @@ async def read_charts():
 async def read_opportunities():
     """Show the research-only, cross-stock signal scanner."""
     return (static_path / "opportunities.html").read_text()
+
+
+@app.get("/api/research")
+async def api_research(symbol: str, period: str = "5y", interval: str = "1d"):
+    from tradingview_mcp.core.services.research import research
+    try:
+        return await asyncio.to_thread(research, symbol, period, interval)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (RuntimeError, KeyError, IndexError, TypeError) as exc:
+        raise HTTPException(status_code=502, detail="Historical data unavailable") from exc
 
 
 @app.get("/api/opportunities")

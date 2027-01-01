@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Strategy research</title>
+<style>
+:root{color-scheme:dark;font:16px/1.5 system-ui;background:#0b1220;color:#e5edf7}
+main{max-width:1150px;margin:auto;padding:2vw}
+a{color:#92caff} h1,h2,h3{margin:.6rem 0} p,small{color:#b6c5d9}
+section,form{background:#141f30;border:1px solid #304059;padding:1.1rem;border-radius:14px;margin:1rem 0}
+form{display:flex;gap:1rem;flex-wrap:wrap;align-items:end}
+label:first-child{flex:1;min-width:14rem}
+input,select,button,textarea{display:block;padding:.65rem;border:1px solid #526881;border-radius:7px;background:#0b1220;color:inherit;font:inherit;width:100%;box-sizing:border-box}
+button{cursor:pointer;background:#295ca6}form button{width:auto}button:disabled{opacity:.5}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+td,th{text-align:left;padding:.5rem;white-space:nowrap;border-bottom:1px solid #34445b}
+th{font-size:.85rem;color:#bbccdf}
+button[aria-pressed=true]{outline:2px solid white}
+.up{background:#135347}.down{background:#723544}.thin{background:#25354b}
+</style>
+<main>
+<a href="/static/lab.html" style="color:#80baff">Portfolio lab →</a> · <a href="/opportunities">← Opportunity research</a>
+<h1>Strategy research</h1>
+<p>Compare historical outcomes across six long-only strategies. Each cell models one investment independently.</p>
+<form id="controls">
+<label>Symbols · up to 10<input id="symbols" value="GOOGL, AAPL, MELI, SPY, NVDA" required></label>
+<label>Bars<select id="interval"><option value="1d">Daily</option><option value="1h">Hourly</option></select></label>
+<label>History<select id="period"><option>1y</option><option>2y</option><option selected>5y</option><option>10y</option></select></label>
+<button id="run">Run research</button>
+</form>
+<p id="status" role="status"></p>
+<section id="matrix" hidden>
+<h2>Compatibility heatmap</h2>
+<p>Select a cell for details. Each shows total net return and closed trades. Green indicates a gain, red a loss and slate fewer than 20 closes or a flat result. Compare dates before comparing returns.</p>
+<div class="scroll"><table id="grid"></table></div>
+<small>Signal at close, fill at next open. Full exposure with 0.15% costs per side. Open positions marked at the last close. Price returns exclude dividends.</small>
+</section>
+<div id="detail" hidden>
+<section>
+<h2 id="title"></h2><p id="summary"></p>
+<h3>Loss investigation</h3>
+<p id="loss"></p>
+<div class="scroll"><table id="groups"></table></div>
+<h3>Largest losses · up to five</h3>
+<div class="scroll"><table id="worst"></table></div>
+<h3>Monte Carlo stress test</h3>
+<p id="simulation"></p>
+</section>
+<section>
+<h2>Parameter trade-offs</h2>
+<p id="split"></p>
+<div class="scroll"><table id="variants"></table></div>
+<small>Frontier settings have no eligible rival with better return or lower drawdown without sacrificing the other metric. Training requires 10 closes. Test results start flat and never select settings. Repeated review can bias conclusions.</small>
+</section>
+<section>
+<h2>AI copilot</h2>
+<p>Use this prompt in your AI client connected to the updated TradingView MCP server. It requests a fresh read-only analysis. No data is sent by this page to an AI service.</p>
+<textarea id="prompt" rows="4" readonly></textarea>
+</section>
+</div>
+</main>
+<script src="/static/research.js"></script>
+</html>
